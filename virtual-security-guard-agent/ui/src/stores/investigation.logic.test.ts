@@ -7,6 +7,7 @@ import { placementInput } from "@/features/map/tags";
 import { hitKey } from "@/lib/hits";
 import { serializeFeedback } from "@/protocol/feedback";
 import {
+  agentSegments,
   applyRunEvent,
   classifyPrompt,
   instructionContext,
@@ -61,6 +62,85 @@ describe("phaseFromTurns", () => {
     search: undefined,
   });
 
+  describe("grounded grids", () => {
+    it("recovers one reviewable grid on replay even if the match block was malformed", () => {
+      const turns = turnsFromMessages([
+        { id: "1", role: "user", content: "Someone carrying a box" },
+        {
+          id: "2",
+          role: "tool",
+          toolName: "mcp__vss__vss_search_video",
+          content: '{"results":[{"video_id":"clip","score":0.9}]}',
+        },
+        {
+          id: "3",
+          role: "assistant",
+          content:
+            'Found a clip.\n```vsg-matches\n[{"video_id":"invented"}]\n```',
+        },
+      ]);
+      const reply = turns[1] as AgentTurn;
+      expect(reply.search?.hits.map((h) => h.videoId)).toEqual(["clip"]);
+      expect(agentSegments(reply).map((s) => s.kind)).toEqual([
+        "text",
+        "directive",
+      ]);
+      expect(phaseFromTurns(turns)).toBe("validating");
+      expect(
+        reviewsFromTurns([...turns, review(["m1"], [])])[reply.id].sent,
+      ).toEqual({ m1: "confirm" });
+    });
+
+    it("uses only the last valid highlight block for one result", () => {
+      const reply = grid("g", [hit("m1"), hit("m2")]);
+      reply.text =
+        '```vsg-matches\n{"keep":["m1"]}\n```\n```vsg-matches\n{"keep":["m2"]}\n```';
+      expect(agentSegments(reply)).toMatchObject([
+        { kind: "text", text: "Review possible sightings." },
+        { directive: { type: "matches", data: { keep: ["m2"] } } },
+      ]);
+    });
+
+    it("does not add a grid for an empty result or a stopped run", () => {
+      const empty = { ...grid("empty", []), text: "Nothing found." };
+      const stopped = {
+        ...grid("stopped", [hit("m1")]),
+        status: "cancelled" as const,
+        text: "Stopped.",
+      };
+      for (const t of [empty, stopped])
+        expect(agentSegments(t).map((s) => s.kind)).toEqual(["text"]);
+    });
+
+    it("does not restore an interim grid after the operator stopped the run", () => {
+      const interim = grid("partial", [hit("m1")]);
+      const stopped = applyRunEvent(interim, {
+        type: "completed",
+        interrupted: true,
+      });
+      const replay = turnsFromMessages([
+        { id: "1", role: "user", content: "Find someone carrying a box" },
+        {
+          id: "2",
+          role: "tool",
+          toolName: "mcp__vss__vss_search_video",
+          content: '{"results":[{"video_id":"clip","score":0.9}]}',
+        },
+        { id: "3", role: "assistant", content: interim.text },
+        {
+          id: "4",
+          role: "assistant",
+          content: "Operation interrupted: waiting for model response.",
+        },
+      ]);
+      for (const turn of [stopped, replay[1] as AgentTurn]) {
+        expect(turn.status).toBe("cancelled");
+        expect(agentSegments(turn)).toEqual([]);
+      }
+      expect(subjectTextOf(replay)).toBeUndefined();
+    });
+  });
+
   it("is traced after a confirming review, as at the end of a live run", () => {
     const turns: Turn[] = [
       grid("g1", [hit("m1")]),
@@ -113,15 +193,26 @@ describe("instructionContext", () => {
       env,
     );
     expect(ctx).toMatchObject({
+      lastSearch: { count: 2, cameras: { camera_1: 2 } },
       confirmed: ["m1"],
       rejected: [],
       activeQueryId: "q-g1",
       subject: "red",
       hasLiveCamera: true,
     });
+
     expect(ctx.sightings).toEqual([
       expect.stringContaining("camera_1 in Lobby"),
     ]);
+  });
+
+  it("does not answer a follow-up with an older grid after an empty search", () => {
+    const empty = { ...grid("empty", []), text: "No results." };
+    const ctx = instructionContext(
+      { phase: "idle", turns: [...turns, empty], reviews, live: [] },
+      env,
+    );
+    expect(ctx.lastSearch).toEqual({ count: 0, cameras: {} });
   });
 
   it("never reports stale live cameras after a failed refresh", () => {

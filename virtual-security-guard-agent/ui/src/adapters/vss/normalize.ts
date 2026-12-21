@@ -16,20 +16,20 @@ const obj = (v: unknown): Json =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {};
 
 /** A live segment object is named after the epoch second it started. */
-const SEGMENT_EPOCH_RE = /(?:^|\/)(\d{9,11})(?:\.\d+)?\.mp4$/;
+const SEGMENT_EPOCH_RE = /(?:^|\/)(\d{9,11}(?:\.\d+)?)\.mp4$/;
 
 /** Wall-clock time of a live frame: segment epoch + offset into it. */
 export function liveObservedAt(
   mediaPath: string | undefined,
   offsetS: number,
-  fallbackIso?: string,
 ): string | undefined {
   const m = mediaPath ? SEGMENT_EPOCH_RE.exec(mediaPath) : null;
-  let base = m ? Number(m[1]) * 1000 : NaN;
-  if (Number.isNaN(base) && fallbackIso) base = Date.parse(fallbackIso);
-  return Number.isNaN(base)
-    ? undefined
-    : new Date(base + offsetS * 1000).toISOString();
+  // Ingest time can be later than the watch start even for an older frame.
+  if (!m || offsetS < 0) return undefined;
+  const observed = new Date(Number(m[1]) * 1000 + offsetS * 1000);
+  return Number.isFinite(observed.getTime())
+    ? observed.toISOString()
+    : undefined;
 }
 
 function frameFrom(best: Json, videoId: string): FrameLocator | undefined {
@@ -72,13 +72,10 @@ export function normalizeHit(r: Json, index: number): VssHit {
         (live ? toDatastorePath(str(m.video_url)) : undefined),
       frame,
     }),
-    observedAt: live
-      ? liveObservedAt(
-          frame?.mediaPath,
-          frame?.timestamp ?? 0,
-          str(vmeta.created_at) ?? str(m.created_at),
-        )
-      : undefined,
+    observedAt:
+      live && frame
+        ? liveObservedAt(frame.mediaPath, frame.timestamp)
+        : undefined,
     startS,
     endS,
     seekS: num(m.seek_timestamp, num(best.timestamp, startS)),

@@ -37,8 +37,11 @@ renders Argus’s results and lets operators review them.
 
 1. **Search**: The UI uploads the photo to VSS and starts a VSG agent run. The VSG agent
    calls `vss_search_video`.
-2. **Review**: The UI displays VSS results in a grid. The operator confirms the sightings
-   that match. If at least one is confirmed, the other shown matches are sent to Argus as
+2. **Review**: The console reads the VSS result from the Hermes transcript and shows
+   **Review possible sightings.** The operator can play clips and select matches
+   while Argus finishes its reply. **Save** is enabled only after the run finishes.
+   Stopping the run removes its grid and unsaved selections. If at least one
+   sighting is confirmed, the other shown matches are sent to Argus as
    false positives; if none are confirmed, no feedback is sent.
 3. **Crop and search again** (optional): The operator can crop a person from a clip and
    submit the crop as a new image search. The crop becomes the subject image.

@@ -170,9 +170,14 @@ export function createMockHermes(
       const run = runs.get(runId);
       if (!run) return onEvent({ type: "failed", error: "Unknown run" });
       const reply = scriptedReply(run.input);
+      const s = run.sessionId ? sessions.get(run.sessionId) : undefined;
+      const messages = runMessages(run.input, reply, Date.now() / 1000);
+      const final = messages.pop()!;
+      const results = messages.filter((m) => m.role === "tool");
+      s?.messages.push(...messages.filter((m) => m.role !== "tool"));
       let seq = 0;
       const live = () => !run.cancelled && !signal?.aborted;
-      for (const t of reply.tools) {
+      for (const [i, t] of reply.tools.entries()) {
         await sleep(delay * 10, signal);
         if (!live()) break;
         onEvent({
@@ -183,13 +188,16 @@ export function createMockHermes(
         });
         await sleep(delay * 25, signal);
         if (!live()) break;
+        s?.messages.push(results[i]);
         onEvent({
           type: "tool.completed",
           seq: ++seq,
           tool: t.tool,
+          toolCallId: results[i].toolCallId,
           preview: t.preview,
         });
       }
+      if (live() && results.length) await sleep(delay * 20, signal);
       let out = "";
       const chunks = reply.text.match(/[\s\S]{1,14}/g) ?? [];
       for (const c of chunks) {
@@ -204,13 +212,14 @@ export function createMockHermes(
         onEvent({ type: "completed", seq: ++seq, output: out });
       }
       run.done = true;
-      const s = run.sessionId ? sessions.get(run.sessionId) : undefined;
       if (s) {
-        const now = Date.now() / 1000;
-        s.messages.push(
-          ...runMessages(run.input, { tools: reply.tools, text: out }, now),
-        );
-        s.session.lastActive = now;
+        s.messages.push({
+          ...final,
+          content: run.cancelled
+            ? "Operation interrupted: stopped by operator."
+            : out,
+        });
+        s.session.lastActive = Date.now() / 1000;
         s.session.messageCount = s.messages.length;
       }
     },

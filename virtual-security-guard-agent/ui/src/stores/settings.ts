@@ -7,10 +7,15 @@ import { persistStorage } from "@/lib/storage";
 export interface SettingsState {
   sidebarOpen: boolean;
   caseFileOpen: boolean;
-  /** Minimum VSS relevance score for a sighting to join the trace. */
+  /**
+   * Optional cut-off, as a fraction of the best score in a search. 0 (the
+   * default) keeps every hit VSS returns, as the VSS UI does.
+   */
   minTraceScore: number;
   /** Upper bound on hits Argus is asked to return per search. */
   searchLimit: number;
+  /** Review grids list matches in one section per camera, best camera first. */
+  groupByCamera: boolean;
   /** Live watch stops after this many minutes. */
   watchMinutes: number;
   /** Live watch stops after this many minutes without a new sighting. */
@@ -19,6 +24,7 @@ export interface SettingsState {
   setCaseFileOpen: (open: boolean) => void;
   setMinTraceScore: (v: number) => void;
   setSearchLimit: (v: number) => void;
+  setGroupByCamera: (v: boolean) => void;
   setWatchMinutes: (v: number) => void;
   setWatchIdleMinutes: (v: number) => void;
   reset: () => void;
@@ -27,8 +33,9 @@ export interface SettingsState {
 export const SETTINGS_DEFAULTS = {
   sidebarOpen: true,
   caseFileOpen: true,
-  minTraceScore: 0.6,
+  minTraceScore: 0,
   searchLimit: 20,
+  groupByCamera: false,
   watchMinutes: 30,
   watchIdleMinutes: 10,
 };
@@ -59,13 +66,14 @@ export function clampSetting(key: NumericSetting, v: unknown): number {
 /** Saved settings, checked again on load: a hand-edited or old value can't break the app. */
 export function restoreSettings(stored: unknown) {
   const p = (stored ?? {}) as Record<string, unknown>;
-  const bool = (k: "sidebarOpen" | "caseFileOpen") =>
+  const bool = (k: "sidebarOpen" | "caseFileOpen" | "groupByCamera") =>
     typeof p[k] === "boolean" ? p[k] : SETTINGS_DEFAULTS[k];
   return {
     sidebarOpen: bool("sidebarOpen"),
     caseFileOpen: bool("caseFileOpen"),
     minTraceScore: clampSetting("minTraceScore", p.minTraceScore),
     searchLimit: clampSetting("searchLimit", p.searchLimit),
+    groupByCamera: bool("groupByCamera"),
     watchMinutes: clampSetting("watchMinutes", p.watchMinutes),
     watchIdleMinutes: clampSetting("watchIdleMinutes", p.watchIdleMinutes),
   };
@@ -81,6 +89,7 @@ export const useSettingsStore = create<SettingsState>()(
         set({ minTraceScore: clampSetting("minTraceScore", v) }),
       setSearchLimit: (v) =>
         set({ searchLimit: clampSetting("searchLimit", v) }),
+      setGroupByCamera: (groupByCamera) => set({ groupByCamera }),
       setWatchMinutes: (v) =>
         set({ watchMinutes: clampSetting("watchMinutes", v) }),
       setWatchIdleMinutes: (v) =>

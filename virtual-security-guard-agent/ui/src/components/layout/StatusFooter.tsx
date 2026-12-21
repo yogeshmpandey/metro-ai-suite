@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 import { getAdapters } from "@/adapters";
-import { env } from "@/config/env";
-import { useHealth } from "@/hooks/queries";
+import { useAppVersion, useHealth } from "@/hooks/queries";
 import { cn } from "@/lib/utils";
 import { useSidebar } from "@/components/ui/sidebar";
 import {
@@ -29,6 +28,7 @@ function Dot({ ok, loading }: { ok?: boolean; loading: boolean }) {
 /** Backend reachability (through the proxy), mock-mode flag and version. */
 export function StatusFooter() {
   const { data, isLoading } = useHealth();
+  const version = useAppVersion();
   const { state } = useSidebar();
   const collapsed = state === "collapsed";
   const rows = [
@@ -71,7 +71,7 @@ export function StatusFooter() {
         </div>
       ))}
       <div className="mt-1 flex items-center justify-between border-t pt-2">
-        <span>Version {env.appVersion}</span>
+        <span>Version {version}</span>
         {getAdapters().mock && (
           <span className="status-pending rounded-sm border border-[var(--status-border)] bg-[var(--status-bg)] px-1.5 py-px text-[0.6875rem] font-medium text-[var(--status-fg)]">
             Mock data

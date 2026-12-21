@@ -126,6 +126,7 @@ export function createMockVss(): VssAdapter {
         query: req.query ?? "",
         image: req.imageUrl,
         status: "idle",
+        createdAt: new Date().toISOString(),
         tags: [],
         hits: [],
       });

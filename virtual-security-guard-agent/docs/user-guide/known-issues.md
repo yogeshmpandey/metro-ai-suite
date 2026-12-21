@@ -45,11 +45,12 @@ Symptoms:
 
 Details:
 
-- The console only renders fenced `vsg-*` blocks. If the Hermes skills are
-  missing or out of date, the VSG agent answers in plain text.
-
-- Smaller models can make this problem more persistent because they have weaker
-  tool-calling capabilities.
+- The grid needs a real VSS search result with usable hits in the Hermes
+  transcript, not a `vsg-matches` block. A text reply alone does not prove
+  that a search ran. Empty searches and stopped runs need no grid.
+- If Hermes does not provide a matching call ID during the run, the console
+  checks the transcript after the run instead. Reports still need a valid
+  `vsg-report` block.
 
 Checks:
 
@@ -108,9 +109,9 @@ Symptoms:
 
 Details:
 
-- The console could not read the Hermes session transcript after the run.
-  Click **Retry** once Hermes is reachable. The console never falls back to
-  clips the model wrote.
+- The console could not read or match the search result in the Hermes session
+  transcript. **Retry** reads the transcript again without repeating the
+  search. The console never uses a partial preview or clips the model wrote.
 
 ## Route or Floorplan Shows No Camera
 

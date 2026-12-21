@@ -63,8 +63,8 @@ export const statusDirective = z.object({
 });
 
 /**
- * `{"v":1,"keep":["m1"],"note":"…"}`: refs into the vss_search_video result of
- * the same reply, which is where the UI reads the hits from (grounding.ts).
+ * `{"v":1}` is sufficient. Optional keep refs highlight a subset of the
+ * same reply's grounded hits; the grid owns score filtering and pagination.
  * Older fields (`vss_query_id`, inline `matches`) are ignored.
  */
 export const matchesDirective = z.object({

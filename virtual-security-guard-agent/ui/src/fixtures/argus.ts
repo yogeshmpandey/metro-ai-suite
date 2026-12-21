@@ -28,7 +28,7 @@ export const MOCK_SEARCH_RESULT = JSON.stringify({
 const fence = (name: string, body: unknown) =>
   "```" + name + "\n" + JSON.stringify(body) + "\n```";
 
-const MCP = "mcp__video_search_mcp__";
+const MCP = "mcp__vss__";
 
 export const MOCK_REPORT = {
   v: 1,
@@ -91,35 +91,21 @@ export function scriptedReply(input: string): ScriptedReply {
     };
   }
 
+  const context = lastDirective(input, "context")?.data;
   return {
     tools: [
       {
-        tool: "skill_view",
-        args: '{"name":"virtual-security-guard"}',
-        preview: "Loaded skill virtual-security-guard",
-      },
-      {
-        tool: `${MCP}vss_list_tags`,
-        args: "{}",
-        preview: '["P_Lev_4_Entry_Way_ip_107", "P_Lev_4_Main_Entry_ip_54", …]',
-      },
-      {
         tool: `${MCP}vss_search_video`,
-        args: '{"query":"person in a blue jacket","limit":16}',
+        args: JSON.stringify({
+          ...(context?.image_url
+            ? { image: context.image_url }
+            : { query: "person in a blue jacket" }),
+          limit: context?.limit ?? 16,
+        }),
         preview: '{"query_id":"mock-q-search","hits":8}',
         result: MOCK_SEARCH_RESULT,
       },
     ],
-    text: [
-      "I searched all 12 Level 4 cameras. Six sightings look strong; two are weaker and one may not show a person at all.",
-      "Please confirm the right sightings.",
-      "",
-      fence("vsg-matches", {
-        v: 1,
-        keep: ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"],
-        note: "Top six score 0.6 or higher.",
-        notes: { m7: "No person detected in the best frame." },
-      }),
-    ].join("\n"),
+    text: "Please review the possible sightings from Level 4.",
   };
 }

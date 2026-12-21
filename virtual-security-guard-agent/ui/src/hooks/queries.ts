@@ -5,6 +5,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getAdapters } from "@/adapters";
 import type { HermesAdapter, HermesSession } from "@/adapters/hermes/types";
 import { env } from "@/config/env";
+import { fetchRuntimeVersion } from "@/config/runtime";
 import { useCamerasStore } from "@/stores/cameras";
 import { useInvestigationStore } from "@/stores/investigation";
 
@@ -15,6 +16,20 @@ export const qk = {
   sessions: (rev: number) => ["hermes", "sessions", rev] as const,
   messages: (id: string) => ["hermes", "messages", id] as const,
 };
+
+/**
+ * Version shown in the footer: `VSG_VERSION` from the container's /config.json,
+ * else the version built into the bundle (also the value in dev and mock mode).
+ */
+export function useAppVersion(): string {
+  const { data } = useQuery({
+    queryKey: ["runtime-version"],
+    queryFn: fetchRuntimeVersion,
+    staleTime: Infinity,
+    retry: false,
+  });
+  return data ?? env.appVersion;
+}
 
 export function useHealth() {
   return useQuery({

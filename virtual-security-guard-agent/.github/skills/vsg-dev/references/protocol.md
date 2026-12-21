@@ -22,30 +22,38 @@ model mistakes (trailing commas, smart quotes).
 | `vsg-report` | Argus → UI | `title`, `preset` (`handover`, `escalation`, `brief`), `summary`, `subject`, `timeline[{ref, note}]`, `observations`, `actions`, `confidence` | `ReportCard` (editable draft and PDF) |
 | `vsg-status` | Argus → UI | `phase` (`search`, `validate`, `trace`, `report`, `idle`), `message` | inline progress line |
 
-- Refs are `m<N>`: the Nth entry of the search result (or its `match_id`).
+- Ordinary searches need no match block: the grid comes from the transcript.
+  With hits, ask Argus for at most five words. The console shows a fixed
+  “Review possible sightings.” regardless of the length of its reply.
+  If present, `{"v":1}` is enough for `vsg-matches`. Optional `keep` refs highlight
+  cards but never filter hits. Refs are `m<N>`: the Nth entry of the search result (or its `match_id`).
   A video id or `video_id@start` is tolerated; unresolvable refs are ignored.
 - Other `vsg-*` fences (such as the retired `vsg-track`) are dropped by the
   parser.
 
 ## Per-run instructions
 
-Each run carries a short `instructions` text (`protocol/instructions.ts`). It
-restates the block grammar, because a small model forgets it, and adds session
-context: phase, live cameras, whether live search is available, the running
-watch, the current query id, verdicts so far, and every confirmed sighting as
-a numbered timeline. The procedures themselves live in the
-`virtual-security-guard` Hermes skill. When the protocol changes, update
+`protocol/instructions.ts` selects instructions for search, review, camera
+management or report. Search turns include the exact tool name, an argument
+template with the actual limit, and the previous result count and per-camera
+counts when available. For explicit places the composer suggests matching
+names from the cached VSS catalog, not default filters. Otherwise Argus can
+call `vss_list_tags` when needed. Never follow media links after a search:
+the UI plays clips. Do not add tool instructions to operator text. Ordinary
+search and review need no skill lookup; camera management and video summaries
+use `virtual-security-guard`. A report needs a confirmed timeline and uses
+`vsg-incident-report`. When the protocol changes, update
 `directives.ts`, `instructions.ts` and `hermes-skills/*` together, then
 reinstall the skills.
 
 ## VSS MCP tools
 
 Argus calls these through Hermes `tool_call` with the full name (for example
-`mcp__video_search_mcp__vss_list_streams`):
+`mcp__vss__vss_list_streams`, for a Hermes server registered as `vss`):
 
 | Tool | Use |
 |---|---|
-| `vss_search_video` | Search by text or image. |
+| `vss_search_video` | One `query` or `image`, plus `limit`. No score filters, sort or `from_hit`. |
 | `vss_list_tags` | Map camera names to VSS tags. |
 | `vss_list_streams`, `vss_add_stream`, `vss_update_stream`, `vss_remove_stream` | Manage live RTSP cameras the operator names. |
 
@@ -53,6 +61,9 @@ A camera is a VSS tag. For "search the X, Y and Z cameras", Argus maps each
 name to tags (case-insensitive, `_` = space) and searches with those `tags`.
 The composer has no camera or time pickers: cameras and time ranges come only
 from the prompt text, and `vsg-context` carries just `image_url` and `limit`.
+Ask before searching if a location, date or time zone is unresolved. Never
+retry an empty search or silently remove constraints. Existing-result
+questions use prose, not a new tool call or block.
 
 ## Run lifecycle
 
@@ -60,10 +71,14 @@ from the prompt text, and `vsg-context` carries just `image_url` and `limit`.
    `vsg-feedback`) and per-run `instructions` (`protocol/instructions.ts`).
 2. `POST /hermes/v1/runs` → stream `GET /hermes/v1/runs/:id/events` (SSE) →
    text deltas and tool events update the agent turn.
-3. After the run, `ground()` reads `/hermes/api/sessions/:id/messages` and
-   stores the run's `vss_search_video` result on the agent turn
-   (`groundingForRun`); a failed read sets `groundError` and the grid offers
-   Retry (`reground`).
+3. A successful `vss_search_video` completion with `tool_call_id` triggers
+   a read of `/hermes/api/sessions/:id/messages`. `groundingForRun` checks
+   the prompt, call ID and tool. Never use SSE previews or discovery results.
+   If persistence lags, try once more after 250 ms. Without early grounding,
+   `ground()` checks at completion; a read failure offers Retry (`reground`).
+   `agentSegments` uses the last valid match highlights or supplies a minimal
+   grid. The operator can select clips but not submit while the run is busy.
+   The same segments drive review, phase and history replay.
 4. After the run the camera list is refreshed. The store never starts a live
    search; only the route card's button does (`startWatch`).
 
@@ -75,7 +90,7 @@ keyed by the agent turn id; only the latest grid (`latestGridId`) can change.
 turn order (a later grid's verdict on the same `segmentKey` wins), adds the
 confirmed live sightings from the live timeline (`stores/liveTimeline.ts`, one
 stop per sighting at its start), and sorts by `hitTime`.
-`routeOf` / `useRoute()` turn that into the route. `investigation.ts` sends them with every run via
+`routeOf` / `useRoute()` turn that into the route. `investigation.ts` sends them with investigation turns via
 `buildInstructions({ sightings: timelineLines(...) })` as numbered lines
 (`N. <ISO time> <camera> (ref video_id@start, score) ; moved from X in 3 min
 05 s`). Argus uses those refs as `vsg-report.timeline[].ref`; `hitMatchesRef`

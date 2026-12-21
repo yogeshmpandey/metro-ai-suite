@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import {
   AlertTriangle,
   ChevronRight,
@@ -12,8 +12,9 @@ import { Markdown } from "@/components/shared/Markdown";
 import { StatusChip } from "@/components/shared/media";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { parseAgentText, type Segment } from "@/protocol/parser";
+import type { Segment } from "@/protocol/parser";
 import type { AgentTurn, OperatorTurn } from "@/stores/investigation";
+import { agentSegments } from "@/stores/investigation.logic";
 import { ReportCard } from "./ReportCard";
 import { ToolChip } from "./ToolChip";
 import { ValidationGrid } from "./ValidationGrid";
@@ -168,11 +169,8 @@ const FENCE_NAME: Record<string, string> = {
 
 export function AgentTurnView({ turn, busy, onRetry }: AgentTurnProps) {
   const streaming = turn.status === "streaming";
-  const segments = useMemo(
-    () => parseAgentText(turn.text, { streaming }),
-    [turn.text, streaming],
-  );
-  const empty = !turn.text.trim();
+  const segments = agentSegments(turn);
+  const empty = !turn.search?.hits.length && !turn.text.trim();
   const runningTool = turn.tools.some((t) => t.status === "running");
 
   return (

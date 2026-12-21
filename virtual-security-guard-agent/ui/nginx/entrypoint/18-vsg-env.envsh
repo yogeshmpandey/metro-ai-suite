@@ -47,7 +47,15 @@ printf '%s' "$VSG_FLOORPLAN" | grep -Eq '^[A-Za-z0-9_-]{1,64}$' ||
   vsg_fail "floorplan /etc/vsg/floorplans/$VSG_FLOORPLAN.json is not readable; is deploy/floorplans/ mounted?"
 export VSG_FLOORPLAN
 
+# Optional version shown in the UI footer, served as /config.json. Empty keeps
+# the version built into the bundle. The pattern keeps the value safe to put
+# inside the JSON file and must match ui/src/config/runtime.ts.
+VSG_VERSION="${VSG_VERSION:-}"
+[ -z "$VSG_VERSION" ] || printf '%s' "$VSG_VERSION" | grep -Eq '^[A-Za-z0-9._+-]{1,32}$' ||
+  vsg_fail "VSG_VERSION must be 1-32 letters, digits, . _ + or - (got '$VSG_VERSION')"
+export VSG_VERSION
+
 # Only substitute our variables; nginx's own $variables stay untouched.
-export NGINX_ENVSUBST_FILTER='^(HERMES_BASE_URL|HERMES_API_KEY|VSS_BASE_URL|VSG_FLOORPLAN)$'
+export NGINX_ENVSUBST_FILTER='^(HERMES_BASE_URL|HERMES_API_KEY|VSS_BASE_URL|VSG_FLOORPLAN|VSG_VERSION)$'
 
 echo "vsg: Hermes upstream $HERMES_BASE_URL, VSS upstream $VSS_BASE_URL, floorplan $VSG_FLOORPLAN"

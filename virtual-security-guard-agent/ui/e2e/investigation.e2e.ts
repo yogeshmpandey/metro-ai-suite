@@ -35,6 +35,31 @@ async function expectLocked(grid: Locator) {
 const caseFile = (page: Page) =>
   page.getByRole("complementary", { name: "Case file" });
 
+test("review: select a clip while Argus is still responding and save only after completion", async ({
+  page,
+}) => {
+  await page.clock.install({ time: new Date("2026-01-01T10:00:00Z") });
+  await page.goto("/argus");
+  await page.clock.pauseAt(new Date("2026-01-01T10:01:00Z"));
+  await page
+    .getByRole("textbox", { name: "Message Argus" })
+    .fill("Find someone carrying a box");
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.clock.runFor(800);
+  const grid = page.getByRole("region", { name: "Potential matches" });
+  await expect(grid.getByRole("article")).toHaveCount(6);
+  await expect(
+    page.getByRole("button", { name: "Stop", exact: true }),
+  ).toBeVisible();
+  await confirm(grid, "m1");
+  const save = grid.getByRole("button", { name: "Save 1 confirmed" });
+  await expect(save).toBeDisabled();
+  await page.clock.runFor(1000);
+  await expect(save).toBeEnabled();
+  await expect(grid).toHaveCount(1);
+  await expect(page.getByText("Review possible sightings.")).toBeVisible();
+});
+
 test("review: confirmed sightings become the time-ordered route", async ({
   page,
 }) => {
@@ -121,7 +146,9 @@ test("review: none match shows a retry hint and sends nothing", async ({
   page,
 }) => {
   const grid = await search(page);
-  await grid.getByRole("button", { name: "None match" }).click();
+  await grid.getByRole("button", { name: "None match, show 2 more" }).click();
+  await expect(grid.getByRole("article")).toHaveCount(8);
+  await grid.getByRole("button", { name: "None match", exact: true }).click();
   await expect(grid.getByRole("status")).toContainText("None match.");
   await grid.getByRole("button", { name: "Refine in chat" }).click();
   await expect(

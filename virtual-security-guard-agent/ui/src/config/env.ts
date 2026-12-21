@@ -15,6 +15,6 @@ export const env = {
   useMocks: String(import.meta.env.VITE_USE_MOCKS ?? "false") === "true",
   /** Title prefix used to recognise VSG investigations among Hermes sessions. */
   sessionPrefix: "VSG · ",
-  /** Release version; `version` in ui/package.json is the single source. */
+  /** Version built into the bundle (ui/package.json); `VSG_VERSION` overrides it at run time. */
   appVersion: __APP_VERSION__,
 } as const;

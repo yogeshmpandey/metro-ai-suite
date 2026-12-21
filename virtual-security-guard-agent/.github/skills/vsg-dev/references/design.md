@@ -24,9 +24,11 @@ Blocks, fields, refs, per-run instructions and the VSS MCP tools Argus uses:
 
 ## 3. Grounding
 
-After each run the UI reads the session transcript and takes the latest
-`vss_search_video` result of that run: the messages after the run's own
-prompt (`groundingForRun` in `protocol/grounding.ts`). The tool
+On a successful `vss_search_video` completion the UI reads the session
+transcript, matching the current prompt and tool call ID (`groundingForRun`
+in `protocol/grounding.ts`). It does not parse hits from the SSE preview.
+If early grounding is unavailable, it reads the transcript after the run.
+The tool
 output is untrusted: only typed fields are read, at most 200 hits, and media
 URLs are reduced to same-origin datastore paths.
 
@@ -34,15 +36,20 @@ URLs are reduced to same-origin datastore paths.
 
 The transcript is the only source of hits (`features/agent/useDirectiveHits.ts`):
 nothing the model writes into a block is shown, and the query id comes only
-from the tool result. If the transcript cannot be read, the grid shows a
+from the tool result. A search with usable hits gets one grid and a short
+review invitation even when the model omits or malforms its match block.
+Playback and selection can start during generation, but submission waits for
+completion. Cancellation, failure or a replacement search discards that
+grid's unsent selections. Discovery responses
+are not searches. If the transcript cannot be read, the grid shows a
 **Retry** button that reads it again.
 
 ## 4. Review and Confirmed Sightings
 
 - **Score cut-off**: a hit is eligible when its score is at least
   *minimum score* (Settings, default 0.6) × the peak score of that search
-  (`lib/hits.ts`). Argus applies the same rule to `keep`, and live search to
-  live sightings.
+  (`lib/hits.ts`). The UI owns this filter. `keep` is optional highlighting,
+  not a second score calculation. Live search filters live sightings.
 - **Grid**: six at a time, up to 20 per search
   (`features/agent/ValidationGrid.tsx`). Shown but unconfirmed matches are
   sent as `reject`.
@@ -78,8 +85,12 @@ description, 5-minute window, all live cameras) then `PATCH /vss/manager/search/
 Argus never calls `vss_watch_search` or `vss_stop_watch`; asked in chat, it
 points the operator to the button.
 
-The UI then polls `GET /vss/manager/search/{id}` every 10 s, without LLM
-calls. The watched query only ranks a rolling 5-minute window and keeps no
+The UI polls `GET /vss/manager/search/{id}` immediately and every 10 s,
+without LLM calls. Before applying the score cutoff, `watch.ts` keeps only
+live frames whose `observedAt` (segment epoch plus frame offset) is strictly
+later than the query's VSS `createdAt`. Neither ingest time nor browser time
+is a substitute. A missing query start time uses the normal poll failure
+and retry path. The watched query only ranks a rolling 5-minute window and keeps no
 history, so the UI keeps the **live timeline** (`stores/liveTimeline.ts`):
 `addHits` folds each poll's live hits into sightings, one per camera while
 detections are at most 60 s apart (start, end, best frame, count), skipping

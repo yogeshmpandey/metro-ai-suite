@@ -6,7 +6,6 @@ import { persist } from "zustand/middleware";
 import type { VssHit } from "@/adapters/vss/types";
 import { hitCameraLabel, hitKey } from "@/lib/hits";
 import { persistStorage } from "@/lib/storage";
-import { hitTime } from "@/lib/time";
 
 /**
  * Live search timeline. A watched VSS query only ranks the last few minutes of
@@ -40,6 +39,10 @@ export interface LiveSighting {
   watch: string;
 }
 
+/** A live frame needs a capture timestamp; its later ingest time is not evidence. */
+export const liveFrameTime = (hit: VssHit) =>
+  hit.source === "live" && hit.observedAt ? Date.parse(hit.observedAt) : NaN;
+
 /**
  * Fold one poll's live hits into the timeline. Per camera, a hit no later
  * than the camera's latest detection in this watch was already counted (the
@@ -52,8 +55,8 @@ export function addHits(
   hits: readonly VssHit[],
 ): readonly LiveSighting[] {
   const fresh = hits
-    .filter((h) => h.source === "live" && hitTime(h))
-    .map((h) => ({ h, t: hitTime(h)!.getTime() }))
+    .map((h) => ({ h, t: liveFrameTime(h) }))
+    .filter(({ t }) => Number.isFinite(t))
     .sort((a, b) => a.t - b.t);
   if (!fresh.length) return sightings;
   const out = sightings.slice();
@@ -104,7 +107,8 @@ export function capSightings(
 
 /** Live hits VSS sent without a usable time: they can't be placed. */
 export const untimedLiveHits = (hits: readonly VssHit[]) =>
-  hits.filter((h) => h.source === "live" && !hitTime(h)).length;
+  hits.filter((h) => h.source === "live" && !Number.isFinite(liveFrameTime(h)))
+    .length;
 
 /** A confirmed sighting as a route hit: its best frame, placed at its start. */
 export const sightingHit = (s: LiveSighting): VssHit => ({
@@ -157,9 +161,6 @@ export function restoreBySession(
   return out;
 }
 
-/** Watches already warned about hits without a time (one warning each). */
-const warnedUntimed = new Set<string>();
-
 interface LiveTimelineState {
   bySession: Record<string, readonly LiveSighting[]>;
   /** Returns true when the poll added or extended a sighting. */
@@ -189,13 +190,6 @@ export const useLiveTimelineStore = create<LiveTimelineState>()(
     (set, get) => ({
       bySession: {},
       addHits(sessionId, watch, hits) {
-        const untimed = untimedLiveHits(hits);
-        if (untimed && !warnedUntimed.has(watch)) {
-          warnedUntimed.add(watch);
-          console.warn(
-            `Live search ${watch}: ${untimed} live hit(s) without a usable time were skipped`,
-          );
-        }
         const before = get().bySession[sessionId] ?? NONE;
         const after = addHits(before, watch, hits);
         if (after === before) return false;

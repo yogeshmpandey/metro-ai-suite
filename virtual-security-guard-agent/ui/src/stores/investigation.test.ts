@@ -7,6 +7,7 @@ import {
   type RunEvent,
 } from "@/adapters/hermes/types";
 import { serializeFeedback } from "@/protocol/feedback";
+import { agentSegments, groundingPending } from "./investigation.logic";
 import type { AgentTurn, OperatorTurn } from "./investigation.logic";
 
 const hermes = {
@@ -87,6 +88,57 @@ beforeEach(() => {
 });
 
 describe("first run", () => {
+  it("can retry a failed transcript read after a prose-only search without searching again", async () => {
+    hermes.streamRun.mockImplementationOnce(
+      async (_id: string, emit: (ev: RunEvent) => void) => {
+        emit({ type: "tool.started", tool: "mcp__vss__vss_search_video" });
+        emit({ type: "completed", output: "Review the possible sightings." });
+      },
+    );
+    hermes.getMessages.mockRejectedValueOnce(new Error("Offline"));
+    await store().send("Find someone carrying a box");
+    const id = store().turns[1].id;
+    expect(store().turns[1]).toMatchObject({ groundError: "Offline" });
+    expect(store().phase).toBe("validating");
+    hermes.getMessages.mockResolvedValueOnce([
+      msg("user", "Find someone carrying a box"),
+      {
+        ...msg("tool", '{"results":[{"video_id":"clip","score":1}]}'),
+        toolName: "mcp__vss__vss_search_video",
+      },
+    ]);
+    await store().reground(id);
+    expect(editableGridId(store())).toBe(id);
+    expect(hermes.startRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows grounded hits without rerunning a search when the model omits the block", async () => {
+    hermes.streamRun.mockImplementationOnce(
+      async (_id: string, emit: (ev: RunEvent) => void) => {
+        emit({ type: "tool.started", tool: "mcp__vss__vss_search_video" });
+        emit({ type: "completed", output: "Possible sightings." });
+      },
+    );
+    hermes.getMessages.mockResolvedValueOnce([
+      msg("user", "Find someone carrying a box"),
+      {
+        ...msg(
+          "tool",
+          '{"results":[{"video_id":"clip","score":1,"tags":["entry"]}]}',
+        ),
+        toolName: "mcp__vss__vss_search_video",
+      },
+    ]);
+    await store().send("Find someone carrying a box");
+    expect(store().phase).toBe("validating");
+    expect(editableGridId(store())).toBe(store().turns[1].id);
+    expect(hermes.startRun).toHaveBeenCalledTimes(1);
+    await store().send("Which cameras were those clips from?");
+    const instructions = hermes.startRun.mock.calls[1][0].instructions;
+    expect(instructions).toContain('{"count":1,"cameras":{"entry":1}}');
+    expect(instructions).not.toContain("Which cameras");
+  });
+
   it("deletes the new session when its first run doesn't start", async () => {
     hermes.startRun.mockRejectedValue(new HermesError("Hermes 429", 429));
     await store().send("Find a person in a red jacket");
@@ -104,6 +156,111 @@ describe("first run", () => {
     expect((store().turns[1] as AgentTurn).error).toBe(
       "Hermes 429 The empty investigation couldn't be removed from Hermes: Hermes 502",
     );
+  });
+});
+
+describe("streaming search", () => {
+  const tool = "mcp__vss__vss_search_video";
+  const event = {
+    type: "tool.completed" as const,
+    tool,
+    toolCallId: "a",
+    preview: '{"results":[{"video_id":"preview","score":1}]}',
+  };
+  const transcript = (id: string) => [
+    msg("user", hermes.startRun.mock.calls[0][0].input),
+    {
+      ...msg("tool", JSON.stringify({ results: [{ video_id: id, score: 1 }] })),
+      toolName: tool,
+      toolCallId: id,
+    },
+  ];
+
+  async function start() {
+    const stream = deferred<void>();
+    const ready = deferred<(e: RunEvent) => void>();
+    hermes.streamRun.mockImplementation((_id, emit) => {
+      ready.resolve(emit);
+      return stream.promise;
+    });
+    const sent = store().send("Find someone carrying a box");
+    const emit = await ready.promise;
+    const turn = () => store().turns[1] as AgentTurn;
+    return {
+      emit,
+      turn,
+      end: async () => {
+        stream.resolve();
+        await sent;
+      },
+    };
+  }
+
+  it("waits for the real result, then keeps one editable grid through replay and final prose", async () => {
+    const { emit, turn, end } = await start();
+    hermes.getMessages
+      .mockResolvedValueOnce(transcript("old"))
+      .mockResolvedValue(transcript("a"));
+    emit({ ...event, tool: "vss_list_tags" });
+    emit({ ...event, error: true });
+    expect(hermes.getMessages).not.toHaveBeenCalled();
+    emit(event);
+    await Promise.resolve();
+    expect(turn().search).toBeUndefined();
+    await vi.waitFor(() => expect(turn().search?.hits[0].videoId).toBe("a"));
+    const id = turn().id;
+    expect(groundingPending(store().turns, id)).toBe(false);
+    expect(store().phase).toBe("searching");
+    store().setVerdicts(id, { m1: "confirm" });
+    await store().submitReview(id, { m1: "confirm" }, {});
+    expect(hermes.startRun).toHaveBeenCalledTimes(1);
+    emit(event);
+    emit({ type: "delta", text: "Invented details" });
+    const early = agentSegments(turn());
+    expect(early).toMatchObject([
+      { text: "Review possible sightings." },
+      { directive: { type: "matches" } },
+    ]);
+    emit({ type: "completed", output: "More invented details" });
+    await end();
+    expect(agentSegments(turn())).toEqual(early);
+    expect(store().reviews[id].verdicts).toEqual({ m1: "confirm" });
+    expect(store().phase).toBe("validating");
+    expect(hermes.getMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries the transcript at completion after an early read failure", async () => {
+    const { emit, turn, end } = await start();
+    hermes.getMessages
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(transcript("a"));
+    emit(event);
+    emit({ type: "completed" });
+    await end();
+    expect(turn().search?.hits[0].videoId).toBe("a");
+    expect(turn().groundError).toBeUndefined();
+    expect(hermes.startRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops draft selections on replacement and ignores a late read after cancellation", async () => {
+    const { emit, turn, end } = await start();
+    const late = deferred<HermesMessage[]>();
+    hermes.getMessages
+      .mockResolvedValueOnce(transcript("a"))
+      .mockReturnValueOnce(late.promise);
+    emit(event);
+    await vi.waitFor(() => expect(editableGridId(store())).toBe(turn().id));
+    store().setVerdicts(turn().id, { m1: "confirm" });
+    emit({ ...event, toolCallId: "b" });
+    expect(store().reviews[turn().id]).toBeUndefined();
+    expect(turn().search).toBeUndefined();
+    emit({ type: "cancelled" });
+    await end();
+    late.resolve(transcript("b"));
+    await Promise.resolve();
+    expect(turn().search).toBeUndefined();
+    expect(editableGridId(store())).toBeUndefined();
+    expect(store().phase).toBe("idle");
   });
 });
 

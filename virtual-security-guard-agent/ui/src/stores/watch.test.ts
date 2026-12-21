@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { normalizeStoredQuery } from "@/adapters/vss/normalize";
 import { VssError, type VssHit } from "@/adapters/vss/types";
 import { useSettingsStore } from "./settings";
 import { useLiveTimelineStore } from "./liveTimeline";
@@ -13,6 +14,8 @@ const vss = {
   unwatchOnUnload: vi.fn(),
 };
 vi.mock("@/adapters", () => ({ getAdapters: () => ({ vss }) }));
+
+const createdAt = "2026-01-01T10:00:00.000Z";
 
 const live = (n: number, source: VssHit["source"] = "live"): VssHit => ({
   matchId: `m${n}`,
@@ -35,11 +38,16 @@ describe("watch store", () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vss.startWatch.mockResolvedValue("q-1");
-    vss.getQuery.mockResolvedValue({ hits: [] });
+    vss.getQuery.mockResolvedValue({ createdAt, hits: [] });
     vss.setWatch.mockResolvedValue(undefined);
-    useSettingsStore.setState({ watchMinutes: 30, watchIdleMinutes: 10 });
+    useSettingsStore.setState({
+      watchMinutes: 30,
+      watchIdleMinutes: 10,
+      minTraceScore: 0,
+    });
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     useWatchStore.getState().clear();
     useLiveTimelineStore.setState({ bySession: {} });
     vi.clearAllMocks();
@@ -48,8 +56,8 @@ describe("watch store", () => {
 
   it("starts from the subject image and polls every 10 s, keeping new live hits", async () => {
     vss.getQuery
-      .mockResolvedValueOnce({ hits: [live(1), live(2, "video")] })
-      .mockResolvedValueOnce({ hits: [live(1), live(3)] });
+      .mockResolvedValueOnce({ createdAt, hits: [live(1), live(2, "video")] })
+      .mockResolvedValueOnce({ createdAt, hits: [live(1), live(3)] });
     await useWatchStore
       .getState()
       .start({ imageUrl: "/img.jpg", query: "blue jacket" }, "s1");
@@ -71,6 +79,85 @@ describe("watch store", () => {
     ]);
   });
 
+  it("scores only live frames after the VSS start, even on the first poll", async () => {
+    vi.setSystemTime(new Date("2030-01-01T00:00:00Z"));
+    useSettingsStore.setState({ minTraceScore: 0.8 });
+    vss.getQuery.mockResolvedValue({
+      createdAt: live(2).observedAt,
+      hits: [live(1), live(2), live(3, "video"), { ...live(4), score: 0.4 }],
+    });
+    await useWatchStore.getState().start({ query: "blue jacket" }, "s1");
+    await flush();
+    expect(useLiveTimelineStore.getState().bySession.s1).toMatchObject([
+      { count: 1, best: { matchId: "m4" } },
+    ]);
+  });
+
+  it("does not count late-indexed old footage or reset the quiet timer", async () => {
+    useSettingsStore.setState({ watchIdleMinutes: 1 });
+    const segment = Date.parse(createdAt) / 1000 - 5;
+    const row = (media_path: string) => ({
+      metadata: {
+        video_id: "cam-1",
+        created_at: live(9).observedAt,
+        best_frame_info: { is_live: true, media_path, timestamp: 4 },
+      },
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vss.getQuery
+      .mockResolvedValueOnce({ createdAt, hits: [] })
+      .mockResolvedValue(
+        normalizeStoredQuery({
+          queryId: "q-1",
+          createdAt,
+          results: [
+            row(`segments/${segment}.mp4`),
+            row("segments/unknown.mp4"),
+          ],
+        }),
+      );
+    await useWatchStore.getState().start({ query: "blue jacket" }, "s1");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(useLiveTimelineStore.getState().bySession.s1).toBeUndefined();
+    expect(useWatchStore.getState().lastSightingAt).toBeUndefined();
+    expect(useWatchStore.getState().status).toBe("idle-stopped");
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses the new query start on Search again without clearing saved sightings", async () => {
+    vss.getQuery.mockResolvedValueOnce({ createdAt, hits: [live(1)] });
+    await useWatchStore.getState().start({ query: "blue jacket" }, "s1");
+    await flush();
+    await useWatchStore.getState().stop();
+    vss.startWatch.mockResolvedValueOnce("q-2");
+    vss.getQuery.mockResolvedValue({
+      createdAt: live(3).observedAt,
+      hits: [live(1), live(4)],
+    });
+    await useWatchStore.getState().start({ query: "blue jacket" }, "s1");
+    await flush();
+    expect(useLiveTimelineStore.getState().bySession.s1).toMatchObject([
+      { watch: "q-1", count: 1, best: { matchId: "m1" } },
+      { watch: "q-2", count: 1, best: { matchId: "m4" } },
+    ]);
+  });
+
+  it("retries an unknown watch start instead of showing the full rolling window", async () => {
+    vss.getQuery
+      .mockResolvedValueOnce({ hits: [live(1)] })
+      .mockResolvedValueOnce({ createdAt: "invalid", hits: [live(1)] })
+      .mockResolvedValue({ createdAt, hits: [live(2)] });
+    await useWatchStore.getState().start({ query: "blue jacket" }, "s1");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(useWatchStore.getState().error).toMatch(/start time/);
+    expect(useLiveTimelineStore.getState().bySession.s1).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(useWatchStore.getState().error).toBeUndefined();
+    expect(useLiveTimelineStore.getState().bySession.s1).toMatchObject([
+      { count: 1, best: { matchId: "m2" } },
+    ]);
+  });
+
   it("stops after the idle limit with no new sighting", async () => {
     useSettingsStore.setState({ watchIdleMinutes: 1 });
     await useWatchStore.getState().start({ query: "blue jacket" }, "s1");
@@ -82,7 +169,10 @@ describe("watch store", () => {
   it("stops at the watch duration even while sightings keep coming", async () => {
     useSettingsStore.setState({ watchMinutes: 1, watchIdleMinutes: 10 });
     let n = 0;
-    vss.getQuery.mockImplementation(async () => ({ hits: [live(++n % 10)] }));
+    vss.getQuery.mockImplementation(async () => ({
+      createdAt,
+      hits: [live(++n % 10)],
+    }));
     await useWatchStore.getState().start({ query: "blue jacket" }, "s1");
     await vi.advanceTimersByTimeAsync(60_000);
     expect(useWatchStore.getState().status).toBe("expired");

@@ -11,6 +11,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
+import { useTags } from "@/hooks/queries";
 import { IMAGE_ONLY_PROMPT } from "@/protocol/feedback";
 import { useInvestigationStore } from "@/stores/investigation";
 import { useSettingsStore } from "@/stores/settings";
@@ -36,6 +37,7 @@ export function AgentHub() {
   const sessionId = useInvestigationStore((s) => s.sessionId);
   const loadingSession = useInvestigationStore((s) => s.loadingSession);
   const { send, retry, stop, reset, resume } = useInvestigationStore.getState();
+  const { data: cameraTags } = useTags();
   const caseFileOpen = useSettingsStore((s) => s.caseFileOpen);
   const setCaseFileOpen = useSettingsStore((s) => s.setCaseFileOpen);
 
@@ -90,7 +92,7 @@ export function AgentHub() {
     const text = s.text || (image ? IMAGE_ONLY_PROMPT : "");
     if (!text) return;
     setDraft("");
-    void send(text, { image });
+    void send(text, { image, cameraTags });
   }
 
   const dropProps = {

@@ -107,3 +107,32 @@ export function noteForHit(
     if (hitMatchesRef(h, ref)) return note;
   return undefined;
 }
+
+/** Matches of one camera, best first. */
+export interface CameraGroup {
+  camera: string;
+  /** Highest score in the group. */
+  best: number;
+  hits: VssHit[];
+}
+
+/**
+ * Group hits by the camera the UI names for them (`hitCameraLabel`). Hits in
+ * a group, and the groups themselves, run from the best score down.
+ */
+export function groupByCamera(hits: readonly VssHit[]): CameraGroup[] {
+  const groups = new Map<string, CameraGroup>();
+  for (const h of hits) {
+    const camera = hitCameraLabel(h);
+    const g = groups.get(camera);
+    if (g) g.hits.push(h);
+    else groups.set(camera, { camera, best: 0, hits: [h] });
+  }
+  for (const g of groups.values()) {
+    g.hits.sort((a, b) => b.score - a.score);
+    g.best = g.hits[0].score;
+  }
+  return [...groups.values()].sort(
+    (a, b) => b.best - a.best || a.camera.localeCompare(b.camera),
+  );
+}

@@ -30,7 +30,7 @@ same reply shows no hits.
 
 Refs in `keep`, `notes` and report timelines may also be a
 `video_id` or `<video_id>@<start_s>`; refs that match nothing are ignored and
-the grid then shows every hit.
+the grid still applies the operator's score cutoff.
 - Unknown block types are ignored. A block that fails validation is shown to
   the operator as raw text with a "couldn't be displayed" note, so check the JSON.
 
@@ -41,13 +41,21 @@ the grid then shows every hit.
 | Field | Type | Required | Notes |
 |---|---|---|---|
 | `v` | `1` | yes | |
-| `keep` | string[] | no | Refs worth reviewing, best first. Empty or missing = show all. |
+| `keep` | string[] | no | Optional highlights, one rank per string. Does not control eligibility. |
 | `note` | string | no | One line shown above the grid. |
 | `notes` | object | no | Per-ref reason, e.g. `{"m2":"same backpack"}`. |
 
+Ordinary searches need no block: the UI can render the VSS result before
+the reply finishes. With hits, invite review in at most five words and stop.
+If a client requests a match block after a successful search with hits,
+the minimal form is:
+
 ```vsg-matches
-{"v":1,"keep":["m1","m2","m4"],"note":"Blue jacket near the entry and lobby.","notes":{"m4":"partly occluded"}}
+{"v":1}
 ```
+
+No block for zero hits, errors, clarification, feedback or questions about
+prior results. Do not search again to regenerate a block.
 
 ### `vsg-report`: incident report
 
@@ -83,11 +91,10 @@ The prose above the block names each ref's clip, e.g.
 `Confirmed m2 (P_Lev_4_Main_Entry_ip_54, video <video_id>, 176-184 s)`.
 `vss_query_id` is present only when VSS confirmed the reviewed query.
 
-- `confirm` not empty → the confirmed clips are verified sightings. Do not
-  search again and send no block: summarise where and when the subject was
-  seen, then offer a live camera search if a live camera is connected (see
-  `SKILL.md`, step 3).
-- `confirm` empty → don't search again; ask the operator to retry with a new image or a better description.
+- If the latest message contains this block, use no tools and return no
+  block. Do not repeat the previous text or image search.
+- `confirm` not empty → “Review recorded. Confirmed sightings added to the route.”
+- `confirm` empty → “No sightings confirmed.”
 - Only the latest grid can be reviewed. A later `vsg-feedback` for it replaces
   the earlier verdicts for that grid (the operator updated the review).
   Confirms from all grids together form the session's confirmed sightings,

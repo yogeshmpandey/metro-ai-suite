@@ -89,18 +89,10 @@ function Connections() {
   const f = features.data;
   return (
     <Panel icon={Bot} title="Connections">
-      <Row
-        label="Hermes API"
-        hint={`Proxied through ${env.hermesBase}. The API key is added by the server, never by the browser.`}
-      >
+      <Row label="Hermes API">
         {reach(health.data?.hermes, health.isLoading)}
       </Row>
-      <Row
-        label="VSS gateway"
-        hint={`Proxied through ${env.vssBase}/manager and ${env.vssBase}/datastore.`}
-      >
-        {reach(health.data?.vss, health.isLoading)}
-      </Row>
+      <Row label="VSS gateway">{reach(health.data?.vss, health.isLoading)}</Row>
       <Row
         label="VSS capabilities"
         hint="Argus needs the search pipeline. Summary is optional."
@@ -211,15 +203,15 @@ function Investigation() {
     <Panel icon={SlidersHorizontal} title="Investigation">
       <Row
         label={
-          <Label htmlFor="min-score">Minimum score (of the top match)</Label>
+          <Label htmlFor="min-score">Score cut-off (of the top match)</Label>
         }
-        hint="A match must score at least this fraction of the best match in its search to be shown for review, appear as a live sighting, or join the route. Lower values show more sightings but add noise."
+        hint="Off (0) shows every match VSS returns, ranked as in the VSS UI. Above 0, a match must score at least this fraction of the best match in its search to be shown for review, appear as a live sighting, or join the route."
       >
         <div className="flex items-center gap-3">
           <input
             id="min-score"
             type="range"
-            min={0.3}
+            min={0}
             max={0.95}
             step={0.05}
             value={s.minTraceScore}
@@ -227,7 +219,7 @@ function Investigation() {
             className="w-40 accent-[var(--color-brand-accent)]"
           />
           <span className="w-10 text-right text-sm tabular-nums">
-            {s.minTraceScore.toFixed(2)}
+            {s.minTraceScore === 0 ? "Off" : s.minTraceScore.toFixed(2)}
           </span>
         </div>
       </Row>

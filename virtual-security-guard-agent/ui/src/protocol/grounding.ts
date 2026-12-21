@@ -9,8 +9,8 @@ import { toDatastorePath } from "@/lib/urls";
 /**
  * Tool-result grounding.
  *
- * Argus's directives are supposed to carry a stored VSS query id plus m<rank>
- * refs, but a small local model may garble or invent ids. The hits the UI
+ * Argus can supply optional m<rank> highlights, but a small local model
+ * may garble or invent ids. The hits and query id the UI
  * shows therefore come from the actual `vss_search_video` tool output that
  * Hermes stored in the session transcript; the directive only says *which*
  * of them to highlight. Tool output is untrusted: only typed fields are read,
@@ -278,33 +278,55 @@ export function groundingFromMessage(
   m: Pick<HermesMessage, "role" | "content" | "toolName">,
 ): SearchGrounding | undefined {
   if (m.role !== "tool") return undefined;
-  const named =
-    isSearchTool(m.toolName) ||
-    isSearchTool(SOURCE_RE.exec(m.content.slice(0, 512))?.[1]);
+  const source = SOURCE_RE.exec(m.content.slice(0, 512))?.[1];
+  const name = m.toolName && m.toolName !== "tool_call" ? m.toolName : source;
+  // Discovery also returns a results array. Only generic wrappers need
+  // payload inference, and unreadable rows alone are not evidence of a search.
+  if (name && name !== "tool_call" && !isSearchTool(name)) return undefined;
   const g = parseSearchResult(m.content);
-  if (!g) return undefined;
-  return named || g.hits.length || g.unreadable ? g : undefined;
+  return isSearchTool(name) || g?.hits.length ? g : undefined;
 }
 
 /**
  * Latest search grounding of one run: the tool messages after the last user
  * message whose content is `input` (the run's own prompt), up to the next
- * user message. Without a match, the most recent run is used.
+ * user message. A completion event requires the current prompt and exact
+ * call id; only uncorrelated history reads can fall back to the latest run.
  */
 export function groundingForRun(
   messages: readonly HermesMessage[],
   input?: string,
+  toolCallId?: string,
 ): SearchGrounding | undefined {
   let start = -1;
-  for (let i = messages.length - 1; i >= 0 && start < 0; i--)
-    if (messages[i].role === "user" && messages[i].content === input)
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== "user") continue;
+    if (messages[i].content === input) {
       start = i + 1;
-  for (let i = messages.length - 1; i >= 0 && start < 0; i--)
-    if (messages[i].role === "user") start = i + 1;
+      break;
+    }
+    if (toolCallId) return undefined;
+    if (start < 0) start = i + 1;
+  }
+  if (toolCallId && start < 0) return undefined;
   let found: SearchGrounding | undefined;
+  let called: string | undefined;
   for (let i = Math.max(start, 0); i < messages.length; i++) {
-    if (messages[i].role === "user") break;
-    found = groundingFromMessage(messages[i]) ?? found;
+    const m = messages[i];
+    if (m.role === "user") break;
+    if (toolCallId) {
+      if (m.role === "assistant")
+        called = m.toolCalls?.find((c) => c.id === toolCallId)?.name ?? called;
+      if (m.role !== "tool" || m.toolCallId !== toolCallId) continue;
+      if (called && called !== "tool_call" && !isSearchTool(called))
+        return undefined;
+      if (!m.toolName || m.toolName === "tool_call") {
+        const source = SOURCE_RE.exec(m.content.slice(0, 512))?.[1];
+        if (!isSearchTool(source ?? called)) return undefined;
+      }
+      return groundingFromMessage(m);
+    }
+    found = groundingFromMessage(m) ?? found;
   }
   return found;
 }

@@ -13,9 +13,8 @@ import {
   IMAGE_ONLY_PROMPT,
   serializeFeedback,
 } from "@/protocol/feedback";
-import { groundingForRun } from "@/protocol/grounding";
+import { groundingForRun, isSearchTool } from "@/protocol/grounding";
 import { buildInstructions } from "@/protocol/instructions";
-import { extractDirectives } from "@/protocol/parser";
 import { selectHasLiveCamera, useCamerasStore } from "./cameras";
 import { splitVerdicts, type Review, type Verdict } from "./case";
 import {
@@ -24,6 +23,7 @@ import {
   loadDefaultFloorplan,
 } from "./floorplan";
 import {
+  agentSegments,
   applyRunEvent,
   classifyPrompt,
   confirmsSightings,
@@ -59,6 +59,7 @@ export type {
 
 export interface SearchOptions {
   image?: UploadedImage;
+  cameraTags?: string[];
 }
 
 interface InvestigationState {
@@ -179,11 +180,22 @@ export const useInvestigationStore = create<InvestigationState>()((
   get,
 ) => {
   const patchAgent = (id: string, fn: (t: AgentTurn) => AgentTurn) =>
-    set((s) => ({
-      turns: s.turns.map((t) =>
-        t.id === id && t.role === "agent" ? fn(t) : t,
-      ),
-    }));
+    set((s) => {
+      const index = s.turns.findIndex((t) => t.id === id);
+      const prev = s.turns[index];
+      if (prev?.role !== "agent") return s;
+      const turns = [...s.turns];
+      const next = fn(prev);
+      turns[index] = next;
+      // A replacement search can reuse m1 for a different clip. Drop draft
+      // selections when that grid is withdrawn (also on stop or failure).
+      if (prev.search && !next.search && s.reviews[id]) {
+        const reviews = { ...s.reviews };
+        delete reviews[id];
+        return { turns, reviews };
+      }
+      return { turns };
+    });
 
   /**
    * Read the run's vss_search_video result from the session transcript: the
@@ -196,9 +208,13 @@ export const useInvestigationStore = create<InvestigationState>()((
     const op = turns[i - 1];
     const sessionId = get().sessionId;
     if (turn?.role !== "agent" || !sessionId) return;
+    if (turn.search || turn.status === "cancelled" || turn.status === "failed")
+      return;
     // A grid needs its search result even if the tool events were lost.
-    const hasGrid = extractDirectives(turn.text).some(
-      (d) => d.type === "matches",
+    const hasGrid = agentSegments(turn).some(
+      (s) =>
+        (s.kind === "directive" && s.directive.type === "matches") ||
+        (s.kind === "invalid" && s.fence === "vsg-matches"),
     );
     if (!turn.tools.length && !hasGrid) return;
     patchAgent(agentId, (t) => ({
@@ -211,9 +227,10 @@ export const useInvestigationStore = create<InvestigationState>()((
       const search = groundingForRun(
         messages,
         op?.role === "operator" ? op.input : undefined,
+        turn.searchCallId,
       );
       if (search) patchAgent(agentId, (t) => ({ ...t, search }));
-      else if (hasGrid)
+      else if (hasGrid || turn.searchCallId)
         patchAgent(agentId, (t) => ({
           ...t,
           groundError: "No vss_search_video result found in the transcript.",
@@ -253,6 +270,7 @@ export const useInvestigationStore = create<InvestigationState>()((
   async function begin(
     op: OperatorTurn,
     phase: InvestigationPhase,
+    cameraTags?: string[],
   ): Promise<string | undefined> {
     const { hermes } = getAdapters();
     let sessionId = get().sessionId;
@@ -283,13 +301,16 @@ export const useInvestigationStore = create<InvestigationState>()((
       await loadDefaultFloorplan();
       const fleet = useCamerasStore.getState();
       const watch = useWatchStore.getState();
+      // The pending operator/agent pair is not part of the prior search context.
+      const turns = get().turns.slice(0, -2);
       const instructions = buildInstructions(
         instructionContext(
           {
             ...get(),
+            turns,
             live: liveOf(sessionId),
             phase,
-            subject: watchSubject()?.query,
+            subject: subjectTextOf(turns),
           },
           {
             fleet: { ...fleet, hasLiveCamera: selectHasLiveCamera(fleet) },
@@ -300,6 +321,8 @@ export const useInvestigationStore = create<InvestigationState>()((
             limit: settings.searchLimit,
           },
         ),
+        op,
+        cameraTags,
       );
       if (!get().stopping)
         runId = (
@@ -326,6 +349,41 @@ export const useInvestigationStore = create<InvestigationState>()((
   ) {
     const { hermes } = getAdapters();
     const sessionId = get().sessionId;
+    const seen = new Set<string>();
+    async function showEarlyResult(callId: string) {
+      const current = () => {
+        const state = get();
+        const turn = state.turns.at(-1);
+        return (
+          !state.stopping &&
+          state.activeRunId === runId &&
+          turn?.role === "agent" &&
+          turn.id === agentId &&
+          turn.status === "streaming" &&
+          turn.searchCallId === callId
+        );
+      };
+      if (!sessionId) return;
+      // The transcript write can trail tool.completed. A failed speculative
+      // read is retried at settlement, where failures are visible to the user.
+      for (const delay of [0, 250]) {
+        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        if (!current()) return;
+        let messages;
+        try {
+          messages = await hermes.getMessages(sessionId);
+        } catch {
+          return;
+        }
+        if (!current()) return;
+        const search = groundingForRun(messages, op.input, callId);
+        if (search) {
+          patchAgent(agentId, (t) => ({ ...t, search }));
+          return;
+        }
+      }
+    }
+
     if (sessionId)
       sessionStorage.setItem(
         ACTIVE_RUN_KEY,
@@ -335,21 +393,34 @@ export const useInvestigationStore = create<InvestigationState>()((
       controller = new AbortController();
       await hermes.streamRun(
         runId,
-        (ev) => patchAgent(agentId, (t) => applyRunEvent(t, ev)),
+        (ev) => {
+          const callId =
+            ev.type === "tool.completed" && !ev.error && isSearchTool(ev.tool)
+              ? ev.toolCallId
+              : undefined;
+          if (callId && seen.has(callId)) return;
+          patchAgent(agentId, (t) => applyRunEvent(t, ev));
+          if (callId) {
+            seen.add(callId);
+            void showEarlyResult(callId);
+          }
+        },
         controller.signal,
       );
-      await ground(agentId);
+      if (!get().stopping) await ground(agentId);
       void useCamerasStore.getState().load();
     } catch (e) {
       patchAgent(agentId, (t) =>
         t.status === "streaming"
-          ? { ...t, status: "failed", error: errorText(e) }
+          ? { ...t, status: "failed", search: undefined, error: errorText(e) }
           : t,
       );
     } finally {
-      controller = undefined;
       forgetActiveRun(runId);
-      finish(agentId, op, before);
+      if (get().activeRunId === runId) {
+        controller = undefined;
+        finish(agentId, op, before);
+      }
     }
   }
 
@@ -358,18 +429,19 @@ export const useInvestigationStore = create<InvestigationState>()((
     op: OperatorTurn,
     before: InvestigationPhase,
   ) {
-    patchAgent(agentId, (t) =>
-      t.status === "streaming"
-        ? { ...t, status: get().stopping ? "cancelled" : "done" }
-        : t,
-    );
+    patchAgent(agentId, (t) => {
+      if (t.status !== "streaming") return t;
+      return applyRunEvent(t, {
+        type: get().stopping ? "cancelled" : "completed",
+      });
+    });
     const final = get().turns.find((t) => t.id === agentId) as
       AgentTurn | undefined;
     const settled =
       final && final.status === "done"
         ? confirmsSightings(op)
           ? "traced"
-          : settleAfter(final.text, before)
+          : settleAfter(final, before)
         : before;
     set((s) => ({
       busy: false,
@@ -403,6 +475,7 @@ export const useInvestigationStore = create<InvestigationState>()((
   async function run(
     op: OperatorTurn,
     phase: InvestigationPhase,
+    cameraTags?: string[],
   ): Promise<boolean> {
     if (get().busy) return false;
     const before = settledPhase();
@@ -415,7 +488,7 @@ export const useInvestigationStore = create<InvestigationState>()((
     }));
     let runId: string | undefined;
     try {
-      runId = await begin(op, phase);
+      runId = await begin(op, phase, cameraTags);
     } catch (e) {
       patchAgent(agent.id, (t) => ({
         ...t,
@@ -530,7 +603,7 @@ export const useInvestigationStore = create<InvestigationState>()((
       };
       const phase =
         kind === "streams" ? get().phase : runningPhase(kind, false);
-      await run(op, phase);
+      await run(op, phase, opts.cameraTags);
     },
 
     async startWatch() {

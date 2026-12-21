@@ -92,6 +92,7 @@ export function toRunEvent(msg: SseMessage): RunEvent | undefined {
         type: "tool.completed",
         seq,
         tool: str(d.tool) ?? "tool",
+        toolCallId: str(d.tool_call_id),
         preview: str(d.preview),
         error: d.error === true || d.is_error === true,
       };
@@ -129,7 +130,7 @@ export function isTerminal(e: RunEvent) {
   );
 }
 
-/** Strip the MCP server prefix: mcp__video_search_mcp__vss_search_video -> vss_search_video */
+/** Strip the MCP server prefix: mcp__vss__vss_search_video -> vss_search_video */
 export function shortToolName(tool: string): string {
   const parts = tool.split("__");
   return parts[parts.length - 1] || tool;

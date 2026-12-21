@@ -6,9 +6,15 @@ import type { Directive, FeedbackDirective } from "@/protocol/directives";
 import type { InstructionContext, Unavailable } from "@/protocol/instructions";
 import {
   groundingFromMessage,
+  isSearchTool,
   type SearchGrounding,
 } from "@/protocol/grounding";
-import { extractDirectives, stripDirectives } from "@/protocol/parser";
+import {
+  extractDirectives,
+  parseAgentText,
+  stripDirectives,
+  type Segment,
+} from "@/protocol/parser";
 import { redactUrl, toDatastorePath } from "@/lib/urls";
 import { hitKey } from "@/lib/hits";
 import { uid } from "@/lib/utils";
@@ -63,6 +69,8 @@ export interface AgentTurn {
   replayed?: boolean;
   /** Latest vss_search_video result of this run, read from the transcript. */
   search?: SearchGrounding;
+  /** The successful search completion to match, including on transcript retry. */
+  searchCallId?: string;
   /** True while the transcript is being fetched after the run. */
   grounding?: boolean;
   /** Set when the transcript could not be read; the grid offers a retry. */
@@ -121,12 +129,15 @@ export function applyRunEvent(t: AgentTurn, ev: RunEvent): AgentTurn {
       };
       if (i >= 0) tools[i] = done;
       else tools.push(done);
+      if (!ev.error && isSearchTool(ev.tool))
+        return { ...t, tools, searchCallId: ev.toolCallId, search: undefined };
       return { ...t, tools };
     }
     case "completed":
       return {
         ...t,
-        status: "done",
+        status: ev.interrupted ? "cancelled" : "done",
+        search: ev.interrupted ? undefined : t.search,
         // After a dropped stream the final output holds what the deltas missed.
         text:
           ev.output && ev.output.length > t.text.length ? ev.output : t.text,
@@ -136,11 +147,17 @@ export function applyRunEvent(t: AgentTurn, ev: RunEvent): AgentTurn {
       return {
         ...t,
         status: "failed",
+        search: undefined,
         error: ev.error,
         tools: closeTools(t.tools),
       };
     case "cancelled":
-      return { ...t, status: "cancelled", tools: closeTools(t.tools) };
+      return {
+        ...t,
+        status: "cancelled",
+        search: undefined,
+        tools: closeTools(t.tools),
+      };
     default:
       return t;
   }
@@ -158,10 +175,10 @@ function closeTools(tools: ToolCallView[]): ToolCallView[] {
  * the run (e.g. a report keeps the "traced" state).
  */
 export function settleAfter(
-  text: string,
+  turn: AgentTurn,
   before: InvestigationPhase,
 ): InvestigationPhase {
-  const ds = extractDirectives(text);
+  const ds = directivesOf(turn);
   if (ds.some((d) => d.type === "matches")) return "validating";
   return before;
 }
@@ -256,19 +273,57 @@ export function groundErrorFor(
 /** True while `turnId` may still gain grounding (streaming or fetching it). */
 export function groundingPending(turns: Turn[], turnId: string): boolean {
   const t = turns.find((x) => x.id === turnId);
-  return t?.role === "agent" && (t.status === "streaming" || !!t.grounding);
+  return (
+    t?.role === "agent" &&
+    !t.search &&
+    (t.status === "streaming" || !!t.grounding)
+  );
 }
 
-/** Parsed directives per agent turn; a streaming token only re-parses its turn. */
-const directiveCache = new WeakMap<AgentTurn, Directive[]>();
+/** Rendering, review ownership and replay must agree on the same grid. */
+const segmentCache = new WeakMap<AgentTurn, Segment[]>();
+
+export function agentSegments(turn: AgentTurn): Segment[] {
+  const cached = segmentCache.get(turn);
+  if (cached) return cached;
+  let segments = parseAgentText(turn.text, {
+    streaming: turn.status === "streaming",
+  });
+  if (turn.status === "cancelled" || turn.status === "failed") {
+    segments = segments.filter(
+      (s) => s.kind !== "directive" || s.directive.type !== "matches",
+    );
+  } else if (
+    turn.search?.hits.length ||
+    (turn.groundError && turn.tools.some((t) => isSearchTool(t.tool)))
+  ) {
+    // Keep the grid at a stable position while the model streams. Its prose
+    // cannot establish what the clips show; only the operator can do that.
+    const last = segments
+      .filter((s) => s.kind === "directive" && s.directive.type === "matches")
+      .at(-1);
+    segments = [
+      ...(turn.search?.hits.length
+        ? [{ kind: "text" as const, text: "Review possible sightings." }]
+        : segments.filter((s) => s.kind === "text")),
+      last ?? {
+        kind: "directive",
+        directive: { type: "matches", data: { v: 1, keep: [], notes: {} } },
+        raw: "",
+      },
+      ...segments.filter(
+        (s) => s.kind === "directive" && s.directive.type === "report",
+      ),
+    ];
+  }
+  segmentCache.set(turn, segments);
+  return segments;
+}
 
 function directivesOf(t: AgentTurn): Directive[] {
-  let ds = directiveCache.get(t);
-  if (!ds) {
-    ds = extractDirectives(t.text);
-    directiveCache.set(t, ds);
-  }
-  return ds;
+  return agentSegments(t).flatMap((s) =>
+    s.kind === "directive" ? [s.directive] : [],
+  );
 }
 
 /** Agent turn whose vsg-matches grid an operator feedback turn reviewed. */
@@ -418,6 +473,20 @@ export function instructionContext(
   },
 ): InstructionContext {
   const grid = latestDirective(c.turns, "matches")?.turnId;
+  // The most recent search can be empty and therefore have no grid.
+  const last = [...c.turns]
+    .reverse()
+    .find(
+      (t): t is AgentTurn =>
+        t.role === "agent" && t.status === "done" && !!t.search,
+    )?.search;
+  const previous = c.turns.at(-2);
+  const reply = c.turns.at(-1);
+  const cameraCounts = new Map<string, number>();
+  for (const { cameraTag } of last?.hits ?? []) {
+    if (cameraTag)
+      cameraCounts.set(cameraTag, (cameraCounts.get(cameraTag) ?? 0) + 1);
+  }
   const { confirm, reject } = splitVerdicts(
     grid ? c.reviews[grid]?.sent : undefined,
   );
@@ -433,6 +502,18 @@ export function instructionContext(
     watching: env.watchingQueryId,
     subject: c.subject?.trim() || undefined,
     activeQueryId: activeQueryId(c.turns),
+    previousRequest:
+      previous?.role === "operator" &&
+      previous.kind === "search" &&
+      reply?.role === "agent" &&
+      reply.status === "done" &&
+      !reply.search
+        ? previous.text
+        : undefined,
+    lastSearch: last && {
+      count: last.hits.length,
+      cameras: Object.fromEntries(cameraCounts),
+    },
     confirmed: confirm,
     rejected: reject,
     sightings: timelineLines(routeOf(c, c.live), env.zone),
@@ -499,6 +580,12 @@ export function turnsFromMessages(messages: HermesMessage[]): Turn[] {
       turns.push(agent);
     }
     if (m.role === "assistant") {
+      // The history endpoint records a stopped run as a final assistant message.
+      if (m.content.startsWith("Operation interrupted:")) {
+        agent.status = "cancelled";
+        agent.search = undefined;
+        continue;
+      }
       if (m.content.trim())
         agent.text = agent.text ? `${agent.text}\n\n${m.content}` : m.content;
       for (const c of m.toolCalls ?? [])
@@ -529,7 +616,7 @@ export function phaseFromTurns(turns: Turn[]): InvestigationPhase {
     if (t.role === "operator") op = t;
     // Same rule as the end of a live run: a confirming review traces the route.
     else if (op && confirmsSightings(op)) settled = "traced";
-    else settled = settleAfter(t.text, settled);
+    else settled = settleAfter(t, settled);
   }
   return settled;
 }

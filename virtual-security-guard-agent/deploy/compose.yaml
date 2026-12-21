@@ -24,6 +24,7 @@ services:
       HERMES_API_KEY: ${HERMES_API_KEY:?Set HERMES_API_KEY in deploy/.env}
       VSS_BASE_URL: ${VSS_BASE_URL:?Set VSS_BASE_URL in deploy/.env}
       VSG_FLOORPLAN: ${VSG_FLOORPLAN:-simple}
+      VSG_VERSION: ${VSG_VERSION:-}
     volumes:
       - ./floorplans:/etc/vsg/floorplans:ro
     read_only: true

@@ -121,6 +121,60 @@ describe("groundingForRun", () => {
     expect(groundingForRun(messages, "write a report")).toBeUndefined();
   });
 
+  it("correlates a wrapped completion only with the active prompt and search call", () => {
+    const wrapped = {
+      ...msg("tool", result("qa", "va"), "tool_call"),
+      toolCallId: "a",
+    };
+    const run = (name: string) => [
+      msg("user", "find A"),
+      { ...msg("assistant", ""), toolCalls: [{ id: "a", name }] },
+      wrapped,
+    ];
+    const search = run("mcp__vss__vss_search_video");
+    expect(groundingForRun(search, "find A", "a")?.queryId).toBe("qa");
+    expect(groundingForRun(search, "find A", "b")).toBeUndefined();
+    expect(groundingForRun(search, "find B", "a")).toBeUndefined();
+    expect(
+      groundingForRun([...search, msg("user", "find A")], "find A", "a"),
+    ).toBeUndefined();
+    expect(
+      groundingForRun(run("vss_list_videos"), "find A", "a"),
+    ).toBeUndefined();
+    expect(groundingForRun(run("tool_call"), "find A", "a")).toBeUndefined();
+  });
+
+  it("never replaces search hits with discovery or another tool's results", () => {
+    const discovery = msg(
+      "tool",
+      JSON.stringify({ results: [{ name: "vss_search_video" }] }),
+      "tool_search",
+    );
+    expect(groundingForRun([discovery])).toBeUndefined();
+    expect(
+      groundingForRun([
+        ...messages.slice(0, 2),
+        discovery,
+        msg("tool", result("qb", "vb"), "vss_list_videos"),
+      ])?.queryId,
+    ).toBe("qa");
+  });
+
+  it("requires real hits for ambiguous wrappers but accepts an explicitly named empty search", () => {
+    const generic = (body: string) => msg("tool", body, "tool_call");
+    expect(
+      groundingForRun([generic('{"results":[{"name":"other"}]}')]),
+    ).toBeUndefined();
+    expect(
+      groundingForRun([generic(JSON.stringify({ result: result("q", "v") }))])
+        ?.queryId,
+    ).toBe("q");
+    const empty = generic(
+      '<untrusted_tool_result source="mcp__vss__vss_search_video">{"results":[]}</untrusted_tool_result>',
+    );
+    expect(groundingForRun([empty])?.hits).toEqual([]);
+  });
+
   it("uses the most recent run when the prompt is not found", () => {
     const later = [
       ...messages,

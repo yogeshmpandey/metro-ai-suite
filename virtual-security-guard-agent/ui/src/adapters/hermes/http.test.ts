@@ -26,9 +26,15 @@ describe("streamRun", () => {
     const first = [
       sse(1, { event: "message.delta", seq: 1, delta: "Hel" }),
       sse(2, { event: "message.delta", seq: 2, delta: "lo" }),
+      sse(3, {
+        event: "tool.completed",
+        seq: 3,
+        tool: "mcp__vss__vss_search_video",
+        tool_call_id: "call-a",
+      }),
     ];
     // The server replays from the start; seq filters the repeats.
-    const second = first.join("") + sse(3, { event: "run.completed", seq: 3 });
+    const second = first.join("") + sse(4, { event: "run.completed", seq: 4 });
     const fetch = vi
       .fn()
       .mockResolvedValueOnce(new Response(droppingBody(first)))
@@ -43,10 +49,13 @@ describe("streamRun", () => {
 
     const text = events.map((e) => (e.type === "delta" ? e.text : "")).join("");
     expect(text).toBe("Hello");
+    expect(events.filter((e) => e.type === "tool.completed")).toMatchObject([
+      { toolCallId: "call-a" },
+    ]);
     expect(events.at(-1)?.type).toBe("completed");
     const resume = fetch.mock.calls[2][1] as RequestInit;
     expect((resume.headers as Record<string, string>)["Last-Event-ID"]).toBe(
-      "2",
+      "3",
     );
   });
 

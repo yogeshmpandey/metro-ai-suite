@@ -13,8 +13,20 @@ import {
 import type { VssHit } from "@/adapters/vss/types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { toast } from "sonner";
-import { hitKey, noteForHit, resolveRefs, scoreCutoff } from "@/lib/hits";
+import {
+  groupByCamera,
+  hitKey,
+  noteForHit,
+  resolveRefs,
+  scoreCutoff,
+} from "@/lib/hits";
 import type { MatchesDirective } from "@/protocol/directives";
 import { IMAGE_ONLY_PROMPT } from "@/protocol/feedback";
 import { useRoute } from "@/hooks/useRoute";
@@ -41,6 +53,8 @@ interface Props {
 const PAGE = 6;
 /** Most findings a grid can reveal with "Show more". */
 const MAX_FINDINGS = 20;
+/** Matches a camera section shows at first when grouped by camera. */
+const CAMERA_PAGE = 3;
 
 /**
  * Human-in-the-loop review of Argus's potential matches: the top six, with
@@ -54,6 +68,9 @@ export function ValidationGrid({ data, turnId, interactive }: Props) {
   const { hits, queryId, unreadable, isLoading, error, retry } =
     useDirectiveHits(turnId);
   const minScore = useSettingsStore((s) => s.minTraceScore);
+  const grouped = useSettingsStore((s) => s.groupByCamera);
+  const setGrouped = useSettingsStore((s) => s.setGroupByCamera);
+  const searchLimit = useSettingsStore((s) => s.searchLimit);
   const send = useInvestigationStore((s) => s.send);
   const editable = useInvestigationStore((s) => editableGridId(s) === turnId);
   const review = useInvestigationStore((s) => s.reviews[turnId]);
@@ -67,13 +84,36 @@ export function ValidationGrid({ data, turnId, interactive }: Props) {
     () => hits.filter((h) => h.score >= cutoff),
     [hits, cutoff],
   );
-  const total = Math.min(eligible.length, MAX_FINDINGS);
+  // Grouped by camera there is no overall cap: each section pages itself.
+  const total = grouped
+    ? eligible.length
+    : Math.min(eligible.length, MAX_FINDINGS);
   // A grid that was already reviewed reopens with everything it showed.
   const [visible, setVisible] = useState(PAGE);
+  // Matches each camera section shows, by camera; unset means CAMERA_PAGE.
+  const [cameraVisible, setCameraVisible] = useState<Record<string, number>>(
+    {},
+  );
   const [noMatch, setNoMatch] = useState(false);
   const sentCount = sent ? Object.keys(sent).length : 0;
   const count = Math.min(total, Math.max(visible, sentCount));
-  const shown = useMemo(() => eligible.slice(0, count), [eligible, count]);
+  const sections = useMemo(
+    () =>
+      groupByCamera(eligible).map((g) => {
+        const sentHere = g.hits.filter((h) => sent && h.matchId in sent).length;
+        const n = Math.min(
+          g.hits.length,
+          Math.max(cameraVisible[g.camera] ?? CAMERA_PAGE, sentHere),
+        );
+        return { ...g, shown: g.hits.slice(0, n) };
+      }),
+    [eligible, cameraVisible, sent],
+  );
+  const shown = useMemo(
+    () =>
+      grouped ? sections.flatMap((g) => g.shown) : eligible.slice(0, count),
+    [grouped, sections, eligible, count],
+  );
   // A badge on every card says nothing, so it only marks a subset.
   const picks = useMemo(() => {
     const p = resolveRefs(data.keep, hits) ?? new Set<string>();
@@ -131,6 +171,9 @@ export function ValidationGrid({ data, turnId, interactive }: Props) {
   function save() {
     if (revealFirst) {
       setVisible(total);
+      setCameraVisible(
+        Object.fromEntries(sections.map((g) => [g.camera, g.hits.length])),
+      );
       return;
     }
     if (confirmed === 0) {
@@ -148,6 +191,20 @@ export function ValidationGrid({ data, turnId, interactive }: Props) {
     else out[h.matchId] = "confirm";
     setVerdicts(turnId, out);
   }
+
+  const renderCard = (h: VssHit) => (
+    <MatchCard
+      key={h.matchId}
+      hit={h}
+      verdict={verdictFor(h)}
+      picked={picks.has(h.matchId)}
+      note={noteForHit(data.notes, h)}
+      minScore={cutoff}
+      readOnly={!editable}
+      onVerdict={() => onVerdict(h)}
+      onPlay={() => setPlaying(h)}
+    />
+  );
 
   if (isLoading)
     return (
@@ -191,8 +248,25 @@ export function ValidationGrid({ data, turnId, interactive }: Props) {
       <header className="flex items-center gap-3 border-b px-3 py-2">
         <div className="min-w-0 flex-1">
           <h3 className="text-sm font-semibold">
-            {shown.length} potential match{shown.length === 1 ? "" : "es"}
-            {total > shown.length && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span>
+                  {shown.length} potential match{shown.length === 1 ? "" : "es"}
+                </span>
+              </TooltipTrigger>
+              {queryId && (
+                <TooltipContent>
+                  Search ID: <span className="font-mono">{queryId}</span>
+                </TooltipContent>
+              )}
+            </Tooltip>
+            {grouped && (
+              <span className="font-normal text-muted-foreground">
+                {" "}
+                from {sections.length} camera{sections.length === 1 ? "" : "s"}
+              </span>
+            )}
+            {!grouped && total > shown.length && (
               <span className="font-normal text-muted-foreground">
                 {" "}
                 (top {shown.length} of {total})
@@ -207,28 +281,65 @@ export function ValidationGrid({ data, turnId, interactive }: Props) {
                 : "Earlier search. Only the latest results can be reviewed."}
           </p>
         </div>
-        {queryId && (
-          <span className="font-mono text-[0.6875rem] text-muted-foreground">
-            {queryId}
-          </span>
-        )}
+        <label className="flex shrink-0 items-center gap-2 text-xs">
+          <Switch
+            checked={grouped}
+            onCheckedChange={setGrouped}
+            aria-label="Group by camera"
+          />
+          Group by camera
+        </label>
       </header>
 
-      <div className="grid grid-cols-2 gap-2.5 p-3 sm:grid-cols-3">
-        {shown.map((h) => (
-          <MatchCard
-            key={h.matchId}
-            hit={h}
-            verdict={verdictFor(h)}
-            picked={picks.has(h.matchId)}
-            note={noteForHit(data.notes, h)}
-            minScore={cutoff}
-            readOnly={!editable}
-            onVerdict={() => onVerdict(h)}
-            onPlay={() => setPlaying(h)}
-          />
-        ))}
-      </div>
+      {grouped ? (
+        <div className="divide-y">
+          {sections.map((g) => {
+            const hidden = g.hits.length - g.shown.length;
+            return (
+              <section
+                key={g.camera}
+                aria-label={`Matches from ${g.camera}`}
+                className="p-3"
+              >
+                <h4 className="mb-2 flex items-baseline gap-2 text-sm font-semibold">
+                  {g.camera}
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {g.hits.length} match{g.hits.length === 1 ? "" : "es"} ·
+                    best {Math.round(g.best * 100)}%
+                  </span>
+                </h4>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  {g.shown.map(renderCard)}
+                </div>
+                {hidden > 0 && (
+                  <div className="mt-2 flex justify-center">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        setCameraVisible((v) => ({
+                          ...v,
+                          [g.camera]: g.shown.length + CAMERA_PAGE,
+                        }))
+                      }
+                    >
+                      <ChevronDown /> Show {Math.min(CAMERA_PAGE, hidden)} more
+                      from {g.camera}
+                    </Button>
+                  </div>
+                )}
+              </section>
+            );
+          })}
+          <p className="px-3 py-2 text-xs text-muted-foreground">
+            Showing cameras found in the top {searchLimit} search results.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-2.5 p-3 sm:grid-cols-3">
+          {shown.map(renderCard)}
+        </div>
+      )}
 
       {unreadable > 0 && (
         <p className="px-3 pb-2 text-xs text-muted-foreground">
@@ -236,7 +347,7 @@ export function ValidationGrid({ data, turnId, interactive }: Props) {
         </p>
       )}
 
-      {total > shown.length && (
+      {!grouped && total > shown.length && (
         <div className="flex justify-center px-3 pb-3">
           <Button
             size="sm"

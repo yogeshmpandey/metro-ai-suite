@@ -104,6 +104,7 @@ export function MessageList({
   const cardAfter = fbIdx >= 0 ? Math.min(fbIdx + 1, turns.length - 1) : -1;
   const lastLen =
     last?.role === "agent" ? last.text.length + last.tools.length : 0;
+  const lastSearch = last?.role === "agent" ? last.search : undefined;
 
   // The route card grows below the transcript too: follow it while pinned.
   const routeLen = useRoute().length;
@@ -113,7 +114,7 @@ export function MessageList({
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && pinned) el.scrollTop = el.scrollHeight;
-  }, [turns.length, lastLen, pinned, routeLen, watchStatus, live]);
+  }, [turns.length, lastLen, lastSearch, pinned, routeLen, watchStatus, live]);
 
   // A new operator message always brings the view back to the bottom.
   useEffect(() => {

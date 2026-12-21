@@ -5,7 +5,11 @@ import { create } from "zustand";
 import { getAdapters } from "@/adapters";
 import { VssError } from "@/adapters/vss/types";
 import { scoreCutoff } from "@/lib/hits";
-import { useLiveTimelineStore } from "./liveTimeline";
+import {
+  liveFrameTime,
+  untimedLiveHits,
+  useLiveTimelineStore,
+} from "./liveTimeline";
 import { useSettingsStore } from "./settings";
 
 /**
@@ -90,6 +94,8 @@ function stopFailedToast(queryId: string, e: Error) {
 }
 
 export const useWatchStore = create<WatchState>()((set, get) => {
+  let warnedUntimed = false;
+
   async function poll(gen: number, intervalMs: number) {
     if (gen !== generation) return;
     const {
@@ -115,11 +121,26 @@ export const useWatchStore = create<WatchState>()((set, get) => {
           });
         return;
       }
+      // Compare VSS times only. The rolling window can return pre-watch
+      // frames on any poll, and those must not influence the score cutoff.
+      const since = Date.parse(q.createdAt ?? "");
+      if (!Number.isFinite(since))
+        throw new Error("VSS did not return a valid live search start time.");
+      if (!warnedUntimed) {
+        const untimed = untimedLiveHits(q.hits);
+        if (untimed) {
+          warnedUntimed = true;
+          console.warn(
+            `Live search ${queryId}: ${untimed} live hit(s) without a usable time were skipped`,
+          );
+        }
+      }
+      const fresh = q.hits.filter((h) => liveFrameTime(h) > since);
       const cutoff = scoreCutoff(
-        q.hits,
+        fresh,
         useSettingsStore.getState().minTraceScore,
       );
-      const hits = q.hits.filter((h) => h.score >= cutoff);
+      const hits = fresh.filter((h) => h.score >= cutoff);
       // VSS and browser clocks may differ: idle time is measured in browser time.
       if (useLiveTimelineStore.getState().addHits(sessionId, queryId, hits))
         set({ lastSightingAt: Date.now() });
@@ -154,6 +175,7 @@ export const useWatchStore = create<WatchState>()((set, get) => {
   function beginPolling() {
     stopTimer();
     failures = 0;
+    warnedUntimed = false;
     const gen = generation;
     void poll(gen, POLL_MS);
   }

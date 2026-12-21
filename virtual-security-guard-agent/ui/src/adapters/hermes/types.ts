@@ -54,6 +54,7 @@ export type RunEvent =
       type: "tool.completed";
       seq?: number;
       tool: string;
+      toolCallId?: string;
       preview?: string;
       error?: boolean;
     }
