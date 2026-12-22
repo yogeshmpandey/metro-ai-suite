@@ -35,9 +35,7 @@ async function expectLocked(grid: Locator) {
 const caseFile = (page: Page) =>
   page.getByRole("complementary", { name: "Case file" });
 
-test("review: select a clip while Argus is still responding and save only after completion", async ({
-  page,
-}) => {
+async function selectDuringReply(page: Page) {
   await page.clock.install({ time: new Date("2026-01-01T10:00:00Z") });
   await page.goto("/argus");
   await page.clock.pauseAt(new Date("2026-01-01T10:01:00Z"));
@@ -54,10 +52,36 @@ test("review: select a clip while Argus is still responding and save only after 
   await confirm(grid, "m1");
   const save = grid.getByRole("button", { name: "Save 1 confirmed" });
   await expect(save).toBeDisabled();
+  return { grid, save };
+}
+
+test("review: select a clip while Argus is still responding and save only after completion", async ({
+  page,
+}) => {
+  const { grid, save } = await selectDuringReply(page);
   await page.clock.runFor(1000);
   await expect(save).toBeEnabled();
   await expect(grid).toHaveCount(1);
   await expect(page.getByText("Review possible sightings.")).toBeVisible();
+});
+
+test("review: Stop keeps the early grid and allows a follow-up", async ({
+  page,
+}) => {
+  const { grid, save } = await selectDuringReply(page);
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.clock.runFor(1000);
+  await expect(page.getByText("Stopped by operator")).toBeVisible();
+  await expect(grid.getByRole("article")).toHaveCount(6);
+  await expect(save).toBeEnabled();
+  await page
+    .getByRole("textbox", { name: "Message Argus" })
+    .fill("Find someone carrying a backpack instead");
+  await page.getByRole("button", { name: "Send" }).click();
+  await page.clock.runFor(2000);
+  await expect(grid).toHaveCount(2);
+  await expectLocked(grid.first());
+  await expect(grid.last().getByRole("article")).toHaveCount(6);
 });
 
 test("review: confirmed sightings become the time-ordered route", async ({

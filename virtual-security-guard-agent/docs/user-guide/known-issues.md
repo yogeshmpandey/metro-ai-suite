@@ -47,7 +47,8 @@ Details:
 
 - The grid needs a real VSS search result with usable hits in the Hermes
   transcript, not a `vsg-matches` block. A text reply alone does not prove
-  that a search ran. Empty searches and stopped runs need no grid.
+  that a search ran. Empty searches and runs stopped before results arrive
+  show no grid. **Stop** keeps clips that are already visible.
 - If Hermes does not provide a matching call ID during the run, the console
   checks the transcript after the run instead. Reports still need a valid
   `vsg-report` block.

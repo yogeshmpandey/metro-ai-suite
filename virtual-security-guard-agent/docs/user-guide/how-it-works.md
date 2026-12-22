@@ -39,8 +39,10 @@ renders Argus’s results and lets operators review them.
    calls `vss_search_video`.
 2. **Review**: The console reads the VSS result from the Hermes transcript and shows
    **Review possible sightings.** The operator can play clips and select matches
-   while Argus finishes its reply. **Save** is enabled only after the run finishes.
-   Stopping the run removes its grid and unsaved selections. If at least one
+   while Argus finishes its reply. If the clips are already visible, **Stop**
+   ends the reply and keeps the grid and your selections. Once the run stops,
+   you can save the review or ask another question. Sending a new message
+   locks the previous grid without saving any unsaved selections. If at least one
    sighting is confirmed, the other shown matches are sent to Argus as
    false positives; if none are confirmed, no feedback is sent.
 3. **Crop and search again** (optional): The operator can crop a person from a clip and

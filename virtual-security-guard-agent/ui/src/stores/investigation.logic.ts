@@ -91,6 +91,11 @@ export function newAgentTurn(): AgentTurn {
   };
 }
 
+// Stop ends generation, not a completed VSS search with reviewable clips.
+function stoppedSearch(search: SearchGrounding | undefined) {
+  return search?.hits.length ? search : undefined;
+}
+
 /** Pure reducer: fold one Hermes run event into the streaming agent turn. */
 export function applyRunEvent(t: AgentTurn, ev: RunEvent): AgentTurn {
   switch (ev.type) {
@@ -137,7 +142,7 @@ export function applyRunEvent(t: AgentTurn, ev: RunEvent): AgentTurn {
       return {
         ...t,
         status: ev.interrupted ? "cancelled" : "done",
-        search: ev.interrupted ? undefined : t.search,
+        search: ev.interrupted ? stoppedSearch(t.search) : t.search,
         // After a dropped stream the final output holds what the deltas missed.
         text:
           ev.output && ev.output.length > t.text.length ? ev.output : t.text,
@@ -155,7 +160,7 @@ export function applyRunEvent(t: AgentTurn, ev: RunEvent): AgentTurn {
       return {
         ...t,
         status: "cancelled",
-        search: undefined,
+        search: stoppedSearch(t.search),
         tools: closeTools(t.tools),
       };
     default:
@@ -289,7 +294,10 @@ export function agentSegments(turn: AgentTurn): Segment[] {
   let segments = parseAgentText(turn.text, {
     streaming: turn.status === "streaming",
   });
-  if (turn.status === "cancelled" || turn.status === "failed") {
+  if (
+    turn.status === "failed" ||
+    (turn.status === "cancelled" && !turn.search?.hits.length)
+  ) {
     segments = segments.filter(
       (s) => s.kind !== "directive" || s.directive.type !== "matches",
     );
@@ -478,7 +486,9 @@ export function instructionContext(
     .reverse()
     .find(
       (t): t is AgentTurn =>
-        t.role === "agent" && t.status === "done" && !!t.search,
+        t.role === "agent" &&
+        (t.status === "done" || t.status === "cancelled") &&
+        !!t.search,
     )?.search;
   const previous = c.turns.at(-2);
   const reply = c.turns.at(-1);
@@ -583,7 +593,7 @@ export function turnsFromMessages(messages: HermesMessage[]): Turn[] {
       // The history endpoint records a stopped run as a final assistant message.
       if (m.content.startsWith("Operation interrupted:")) {
         agent.status = "cancelled";
-        agent.search = undefined;
+        agent.search = stoppedSearch(agent.search);
         continue;
       }
       if (m.content.trim())

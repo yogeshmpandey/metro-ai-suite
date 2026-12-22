@@ -39,8 +39,9 @@ nothing the model writes into a block is shown, and the query id comes only
 from the tool result. A search with usable hits gets one grid and a short
 review invitation even when the model omits or malforms its match block.
 Playback and selection can start during generation, but submission waits for
-completion. Cancellation, failure or a replacement search discards that
-grid's unsent selections. Discovery responses
+the run to finish or stop. Stop preserves a grounded grid and its draft
+selections. Replay restores the grid from the transcript, not unsaved drafts.
+Failure or a replacement search discards the draft. Discovery responses
 are not searches. If the transcript cannot be read, the grid shows a
 **Retry** button that reads it again.
 

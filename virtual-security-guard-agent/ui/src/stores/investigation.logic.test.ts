@@ -101,18 +101,17 @@ describe("phaseFromTurns", () => {
       ]);
     });
 
-    it("does not add a grid for an empty result or a stopped run", () => {
+    it("does not show a model-only grid when stopped before a usable result", () => {
       const empty = { ...grid("empty", []), text: "Nothing found." };
-      const stopped = {
-        ...grid("stopped", [hit("m1")]),
-        status: "cancelled" as const,
-        text: "Stopped.",
-      };
-      for (const t of [empty, stopped])
-        expect(agentSegments(t).map((s) => s.kind)).toEqual(["text"]);
+      expect(agentSegments(empty).map((s) => s.kind)).toEqual(["text"]);
+      const stopped = applyRunEvent(
+        { ...grid("stopped", []), search: undefined },
+        { type: "cancelled" },
+      );
+      expect(agentSegments(stopped)).toEqual([]);
     });
 
-    it("does not restore an interim grid after the operator stopped the run", () => {
+    it("keeps a completed search when generation is interrupted, including on replay", () => {
       const interim = grid("partial", [hit("m1")]);
       const stopped = applyRunEvent(interim, {
         type: "completed",
@@ -126,7 +125,6 @@ describe("phaseFromTurns", () => {
           toolName: "mcp__vss__vss_search_video",
           content: '{"results":[{"video_id":"clip","score":0.9}]}',
         },
-        { id: "3", role: "assistant", content: interim.text },
         {
           id: "4",
           role: "assistant",
@@ -135,9 +133,14 @@ describe("phaseFromTurns", () => {
       ]);
       for (const turn of [stopped, replay[1] as AgentTurn]) {
         expect(turn.status).toBe("cancelled");
-        expect(agentSegments(turn)).toEqual([]);
+        expect(turn.search?.hits).toHaveLength(1);
+        expect(agentSegments(turn)).toMatchObject([
+          { text: "Review possible sightings." },
+          { directive: { type: "matches" } },
+        ]);
       }
-      expect(subjectTextOf(replay)).toBeUndefined();
+      expect(phaseFromTurns(replay)).toBe("validating");
+      expect(subjectTextOf(replay)).toBe("Find someone carrying a box");
     });
   });
 

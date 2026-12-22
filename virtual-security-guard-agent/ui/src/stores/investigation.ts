@@ -188,7 +188,7 @@ export const useInvestigationStore = create<InvestigationState>()((
       const next = fn(prev);
       turns[index] = next;
       // A replacement search can reuse m1 for a different clip. Drop draft
-      // selections when that grid is withdrawn (also on stop or failure).
+      // selections when that grid is withdrawn or the run fails.
       if (prev.search && !next.search && s.reviews[id]) {
         const reviews = { ...s.reviews };
         delete reviews[id];
@@ -438,11 +438,11 @@ export const useInvestigationStore = create<InvestigationState>()((
     const final = get().turns.find((t) => t.id === agentId) as
       AgentTurn | undefined;
     const settled =
-      final && final.status === "done"
-        ? confirmsSightings(op)
-          ? "traced"
-          : settleAfter(final, before)
-        : before;
+      final?.status === "done" && confirmsSightings(op)
+        ? "traced"
+        : final
+          ? settleAfter(final, before)
+          : before;
     set((s) => ({
       busy: false,
       stopping: false,

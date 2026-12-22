@@ -229,6 +229,29 @@ describe("streaming search", () => {
     expect(hermes.getMessages).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the grounded result and draft on Stop and uses it for the next question", async () => {
+    const { emit, turn, end } = await start();
+    hermes.getMessages.mockResolvedValue(transcript("a"));
+    emit(event);
+    await vi.waitFor(() => expect(turn().search?.hits[0].videoId).toBe("a"));
+    const id = turn().id;
+    store().setVerdicts(id, { m1: "confirm" });
+    await store().stop();
+    emit({ type: "cancelled" });
+    await end();
+    expect(turn().status).toBe("cancelled");
+    expect(editableGridId(store())).toBe(id);
+    expect(store().reviews[id].verdicts).toEqual({ m1: "confirm" });
+    expect(store().phase).toBe("validating");
+    expect(store().busy).toBe(false);
+    expect(hermes.startRun).toHaveBeenCalledTimes(1);
+    hermes.streamRun.mockImplementation(completes());
+    await store().send("Which cameras were those clips from?");
+    const instructions = hermes.startRun.mock.calls[1][0].instructions;
+    expect(instructions).toContain('{"count":1,"cameras":{}}');
+    expect(instructions).not.toContain("vss_search_video");
+  });
+
   it("retries the transcript at completion after an early read failure", async () => {
     const { emit, turn, end } = await start();
     hermes.getMessages
