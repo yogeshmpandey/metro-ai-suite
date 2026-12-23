@@ -40,8 +40,10 @@ counts when available. For explicit places the composer suggests matching
 names from the cached VSS catalog, not default filters. Otherwise Argus can
 call `vss_list_tags` when needed. Never follow media links after a search:
 the UI plays clips. Do not add tool instructions to operator text. Ordinary
-search and review need no skill lookup; camera management and video summaries
-use `virtual-security-guard`. A report needs a confirmed timeline and uses
+search and review need no skill lookup. Feedback requests only “Review
+recorded.” (or “No sightings confirmed.” for an empty `confirm`), without
+tools, a route summary or a live-search offer. Camera management and video
+summaries use `virtual-security-guard`. A report needs a confirmed timeline and uses
 `vsg-incident-report`. When the protocol changes, update
 `directives.ts`, `instructions.ts` and `hermes-skills/*` together, then
 reinstall the skills.
@@ -69,6 +71,10 @@ questions use prose, not a new tool call or block.
 
 1. `investigation.ts` builds the input (`vsg-context` + text, or
    `vsg-feedback`) and per-run `instructions` (`protocol/instructions.ts`).
+   `/config.json` supplies the per-turn `VSG_<KIND>_REASONING_EFFORT`
+   (`SEARCH`, `FEEDBACK`, `REPORT`, `STREAMS`). Feedback defaults to `none`;
+   the others use `default`, which omits `model_options.reasoning_effort`
+   and inherits the Hermes setting.
 2. `POST /hermes/v1/runs` → stream `GET /hermes/v1/runs/:id/events` (SSE) →
    text deltas and tool events update the agent turn.
 3. A successful `vss_search_video` completion with `tool_call_id` triggers
@@ -90,7 +96,8 @@ keyed by the agent turn id; only the latest grid (`latestGridId`) can change.
 turn order (a later grid's verdict on the same `segmentKey` wins), adds the
 confirmed live sightings from the live timeline (`stores/liveTimeline.ts`, one
 stop per sighting at its start), and sorts by `hitTime`.
-`routeOf` / `useRoute()` turn that into the route. `investigation.ts` sends them with investigation turns via
+`routeOf` / `useRoute()` turn that into the route. `investigation.ts` sends
+the sightings on searches, follow-up questions and reports, not feedback, via
 `buildInstructions({ sightings: timelineLines(...) })` as numbered lines
 (`N. <ISO time> <camera> (ref video_id@start, score) ; moved from X in 3 min
 05 s`). Argus uses those refs as `vsg-report.timeline[].ref`; `hitMatchesRef`

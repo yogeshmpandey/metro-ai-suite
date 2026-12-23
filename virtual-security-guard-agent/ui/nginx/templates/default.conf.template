@@ -4,10 +4,10 @@
 # Virtual Security Guard Agent UI and same-origin proxy (BFF).
 #
 # Rendered at container start by the nginx entrypoint (envsubst, filtered to
-# HERMES_*/VSS_*/VSG_FLOORPLAN/VSG_VERSION) into /etc/nginx/conf.d/default.conf.
+# variables validated by 18-vsg-env.envsh) into /etc/nginx/conf.d/default.conf.
 #
 #   /floorplan.json   default plan, deploy/floorplans/$VSG_FLOORPLAN.json
-#   /config.json      run-time settings for the SPA (version from $VSG_VERSION)
+#   /config.json      UI version and per-turn reasoning settings
 #
 #   /                 SPA (static, history fallback)
 #   /hermes/...       Hermes API server, allowlisted paths only; the API key is
@@ -215,14 +215,13 @@ server {
         include /etc/nginx/vsg/security-headers.conf;
     }
 
-    # Run-time settings for the SPA. The value is validated in 18-vsg-env.envsh,
-    # so it is safe inside the JSON string.
+    # Public settings only. The entrypoint validates each value before substitution.
     location = /config.json {
         limit_except GET { deny all; }
         default_type application/json;
         add_header Cache-Control "no-store" always;
         include /etc/nginx/vsg/security-headers.conf;
-        return 200 '{"version":"${VSG_VERSION}"}';
+        return 200 '{"version":"${VSG_VERSION}","reasoningEffort":{"search":"${VSG_SEARCH_REASONING_EFFORT}","feedback":"${VSG_FEEDBACK_REASONING_EFFORT}","report":"${VSG_REPORT_REASONING_EFFORT}","streams":"${VSG_STREAMS_REASONING_EFFORT}"}}';
     }
 
     # --- SPA ----------------------------------------------------------------

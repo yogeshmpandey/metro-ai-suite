@@ -67,8 +67,19 @@ To change other settings, edit `deploy/.env`:
 | `HERMES_API_KEY` | *(required)* | Hermes `API_SERVER_KEY` from `~/.hermes/.env`. NGINX adds it to Hermes requests. |
 | `VSS_BASE_URL` | `http://127.0.0.1:12345` | The NGINX gateway address configured by `VSS_BASE_URL` (serves `/manager` and `/datastore`). |
 | `VSG_FLOORPLAN` | `simple` | Default floorplan: `deploy/floorplans/<name>.json`, mounted into the container. Ships with `simple` (`camera_1`…`camera_4`) and `level4`. See [Configure the Floorplan](./how-to-guides/configure-floorplan.md). |
+| `VSG_SEARCH_REASONING_EFFORT` | `default` | Text, photo and crop searches, and ordinary follow-up questions. |
+| `VSG_FEEDBACK_REASONING_EFFORT` | `none` | Acknowledgements after an operator saves a review. |
+| `VSG_REPORT_REASONING_EFFORT` | `default` | Incident report requests. |
+| `VSG_STREAMS_REASONING_EFFORT` | `default` | Camera management requests sent to Argus. |
 | `VSG_UI_HOST` | `0.0.0.0` | Set `VSG_UI_HOST` to `127.0.0.1` to keep the console local. |
 | `VSG_UI_PORT` | `12346` | Console port. |
+
+For each request, `default` inherits the Hermes reasoning setting. `none`
+requests no reasoning. Other accepted levels are `minimal`, `low`, `medium`,
+`high`, `xhigh`, `max` and `ultra`. The model and provider determine which
+levels take effect. After changing these values, run `make up` with the
+same image tag and reload the console. No image rebuild or Hermes restart
+is needed.
 
 `REGISTRY` and `TAG` select the image. With `make`, pass them as arguments (see
 [Build from Source](./get-started/build-from-source.md)).

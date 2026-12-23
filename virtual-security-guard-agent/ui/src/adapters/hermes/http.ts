@@ -319,6 +319,9 @@ export function createHttpHermes(base: string = env.hermesBase): HermesAdapter {
             input: req.input,
             ...(req.sessionId ? { session_id: req.sessionId } : {}),
             ...(req.instructions ? { instructions: req.instructions } : {}),
+            ...(req.reasoningEffort && {
+              model_options: { reasoning_effort: req.reasoningEffort },
+            }),
           }),
         }),
         "run",

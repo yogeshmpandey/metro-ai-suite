@@ -25,6 +25,10 @@ services:
       VSS_BASE_URL: ${VSS_BASE_URL:?Set VSS_BASE_URL in deploy/.env}
       VSG_FLOORPLAN: ${VSG_FLOORPLAN:-simple}
       VSG_VERSION: ${VSG_VERSION:-}
+      VSG_SEARCH_REASONING_EFFORT: ${VSG_SEARCH_REASONING_EFFORT:-default}
+      VSG_FEEDBACK_REASONING_EFFORT: ${VSG_FEEDBACK_REASONING_EFFORT:-none}
+      VSG_REPORT_REASONING_EFFORT: ${VSG_REPORT_REASONING_EFFORT:-default}
+      VSG_STREAMS_REASONING_EFFORT: ${VSG_STREAMS_REASONING_EFFORT:-default}
     volumes:
       - ./floorplans:/etc/vsg/floorplans:ro
     read_only: true

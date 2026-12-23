@@ -6,6 +6,7 @@ import { getAdapters } from "@/adapters";
 import { HermesError } from "@/adapters/hermes/types";
 import type { UploadedImage } from "@/adapters/vss/types";
 import { env } from "@/config/env";
+import { loadRuntimeConfig } from "@/config/runtime";
 import { toDatastorePath } from "@/lib/urls";
 import { uid } from "@/lib/utils";
 import {
@@ -298,7 +299,11 @@ export const useInvestigationStore = create<InvestigationState>()((
     try {
       const settings = useSettingsStore.getState();
       // Argus needs the plan to list the free camera positions.
-      await loadDefaultFloorplan();
+      const [config] = await Promise.all([
+        loadRuntimeConfig(),
+        loadDefaultFloorplan(),
+      ]);
+      const effort = config.reasoningEffort[op.kind];
       const fleet = useCamerasStore.getState();
       const watch = useWatchStore.getState();
       // The pending operator/agent pair is not part of the prior search context.
@@ -326,7 +331,12 @@ export const useInvestigationStore = create<InvestigationState>()((
       );
       if (!get().stopping)
         runId = (
-          await hermes.startRun({ input: op.input, sessionId, instructions })
+          await hermes.startRun({
+            input: op.input,
+            sessionId,
+            instructions,
+            reasoningEffort: effort === "default" ? undefined : effort,
+          })
         ).runId;
     } catch (e) {
       await discard(e);

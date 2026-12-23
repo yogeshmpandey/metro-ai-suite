@@ -5,7 +5,7 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { getAdapters } from "@/adapters";
 import type { HermesAdapter, HermesSession } from "@/adapters/hermes/types";
 import { env } from "@/config/env";
-import { fetchRuntimeVersion } from "@/config/runtime";
+import { loadRuntimeConfig } from "@/config/runtime";
 import { useCamerasStore } from "@/stores/cameras";
 import { useInvestigationStore } from "@/stores/investigation";
 
@@ -23,12 +23,12 @@ export const qk = {
  */
 export function useAppVersion(): string {
   const { data } = useQuery({
-    queryKey: ["runtime-version"],
-    queryFn: fetchRuntimeVersion,
+    queryKey: ["runtime-config"],
+    queryFn: loadRuntimeConfig,
     staleTime: Infinity,
     retry: false,
   });
-  return data ?? env.appVersion;
+  return data?.version ?? env.appVersion;
 }
 
 export function useHealth() {

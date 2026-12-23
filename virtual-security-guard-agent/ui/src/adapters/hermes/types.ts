@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
+import type { ReasoningEffort } from "@/config/runtime";
 
 export interface HermesSession {
   id: string;
@@ -43,6 +44,7 @@ export interface StartRunRequest {
   input: string;
   sessionId?: string;
   instructions?: string;
+  reasoningEffort?: ReasoningEffort;
 }
 
 /** Normalised run events (Hermes `/v1/runs/{id}/events` SSE). */

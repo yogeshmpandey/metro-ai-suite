@@ -168,7 +168,7 @@ export function ReportEditor({
       )}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="grid gap-1.5">
-          <Label htmlFor="report-obs">Observations, one per line</Label>
+          <Label htmlFor="report-obs">Observations</Label>
           <LinesTextarea
             id="report-obs"
             value={value.observations}
@@ -176,9 +176,7 @@ export function ReportEditor({
           />
         </div>
         <div className="grid gap-1.5">
-          <Label htmlFor="report-actions">
-            Recommended actions, one per line
-          </Label>
+          <Label htmlFor="report-actions">Recommended actions</Label>
           <LinesTextarea
             id="report-actions"
             value={value.actions}

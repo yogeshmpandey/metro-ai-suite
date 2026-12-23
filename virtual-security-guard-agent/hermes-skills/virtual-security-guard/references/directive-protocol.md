@@ -93,12 +93,12 @@ The prose above the block names each ref's clip, e.g.
 
 - If the latest message contains this block, use no tools and return no
   block. Do not repeat the previous text or image search.
-- `confirm` not empty → “Review recorded. Confirmed sightings added to the route.”
+- `confirm` not empty → “Review recorded.”
 - `confirm` empty → “No sightings confirmed.”
 - Only the latest grid can be reviewed. A later `vsg-feedback` for it replaces
   the earlier verdicts for that grid (the operator updated the review).
   Confirms from all grids together form the session's confirmed sightings,
-  listed in time order in the run instructions.
+  listed in time order on later questions and reports, not on review turns.
 
 ## Reserved
 

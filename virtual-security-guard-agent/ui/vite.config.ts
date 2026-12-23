@@ -7,6 +7,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { readFile } from "node:fs/promises";
 import path from "path";
 import pkg from "./package.json" with { type: "json" };
+import { reasoningEfforts, RUNTIME_CONFIG_URL } from "./src/config/runtime.ts";
 
 /**
  * Dev-server proxy mirroring the production nginx BFF (ui/nginx/default.conf.template):
@@ -46,10 +47,20 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
-      // Same as nginx: /floorplan.json is deploy/floorplans/$VSG_FLOORPLAN.json.
       {
-        name: "vsg-floorplan",
+        name: "vsg-runtime",
         configureServer(server) {
+          const reasoningEffort = reasoningEfforts.parse({
+            search: env.VSG_SEARCH_REASONING_EFFORT || undefined,
+            feedback: env.VSG_FEEDBACK_REASONING_EFFORT || undefined,
+            report: env.VSG_REPORT_REASONING_EFFORT || undefined,
+            streams: env.VSG_STREAMS_REASONING_EFFORT || undefined,
+          });
+          server.middlewares.use(RUNTIME_CONFIG_URL, (_req, res) => {
+            res.setHeader("Content-Type", "application/json");
+            res.setHeader("Cache-Control", "no-store");
+            res.end(JSON.stringify({ reasoningEffort }));
+          });
           server.middlewares.use("/floorplan.json", (_req, res) => {
             if (!/^[A-Za-z0-9_-]{1,64}$/.test(floorplan)) {
               res.statusCode = 500;

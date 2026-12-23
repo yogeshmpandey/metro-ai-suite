@@ -1,29 +1,71 @@
 // SPDX-FileCopyrightText: (C) 2026 Intel Corporation
 // SPDX-License-Identifier: Apache-2.0
 
-/** Same-origin file nginx renders at container start from `VSG_VERSION`. */
+import { toast } from "sonner";
+import { z } from "zod";
+
+/** Same-origin public settings rendered at container start. */
 export const RUNTIME_CONFIG_URL = "/config.json";
+
+const effort = z.enum([
+  "default",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+]);
+export type ReasoningEffort = Exclude<z.infer<typeof effort>, "default">;
+
+export const reasoningEfforts = z.object({
+  search: effort.default("default"),
+  feedback: effort.default("none"),
+  report: effort.default("default"),
+  streams: effort.default("default"),
+});
 
 /** Allowed version text; the container entrypoint checks the same pattern. */
 const VERSION = /^[A-Za-z0-9._+-]{1,32}$/;
 
 /**
  * The version in a runtime config, or undefined when it is missing or
- * invalid (an unset `VSG_VERSION` renders an empty string). The dev server
- * answers /config.json with index.html, which is not JSON and lands here too.
+ * invalid (an unset `VSG_VERSION` renders an empty string).
  */
 export function runtimeVersion(config: unknown): string | undefined {
   const v = (config as { version?: unknown } | null)?.version;
   return typeof v === "string" && VERSION.test(v) ? v : undefined;
 }
 
-/** Version from /config.json, or undefined when the file cannot be used. */
-export async function fetchRuntimeVersion(): Promise<string | undefined> {
+async function fetchRuntimeConfig() {
   try {
-    const res = await fetch(RUNTIME_CONFIG_URL, { cache: "no-store" });
-    if (!res.ok) return undefined;
-    return runtimeVersion(await res.json());
+    const res = await fetch(RUNTIME_CONFIG_URL, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error("Runtime configuration unavailable");
+    const config = z
+      .object({
+        version: z.unknown().optional(),
+        reasoningEffort: reasoningEfforts.prefault({}),
+      })
+      .parse(await res.json());
+    return {
+      version: runtimeVersion(config),
+      reasoningEffort: config.reasoningEffort,
+    };
   } catch {
-    return undefined;
+    toast.warning(
+      "Couldn't load console settings. Using the built-in defaults.",
+    );
+    return { version: undefined, reasoningEffort: reasoningEfforts.parse({}) };
   }
+}
+
+// The footer and the first run share one request, even if they start together.
+let runtime: ReturnType<typeof fetchRuntimeConfig> | undefined;
+export function loadRuntimeConfig() {
+  return (runtime ??= fetchRuntimeConfig());
 }

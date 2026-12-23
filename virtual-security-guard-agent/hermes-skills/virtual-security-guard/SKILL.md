@@ -1,7 +1,7 @@
 ---
 name: virtual-security-guard
 description: Argus procedures for recorded CCTV searches, operator reviews, camera management and single-video summaries in Intel VSS. Load for camera administration, requests to summarize footage, or investigations without VSG run instructions. The VSG UI already supplies the routine search and review procedure. Use vsg-incident-report for a handover or investigation report.
-version: 1.2.1
+version: 1.2.2
 license: Apache-2.0
 metadata:
   hermes:
@@ -94,7 +94,7 @@ matches and earlier search prompts are not requests for more footage.
 Do not call tools, load skills, repeat searches or emit a block.
 
 - One or more confirmed clips, even with false positives: reply exactly
-  “Review recorded. Confirmed sightings added to the route.” and stop.
+  “Review recorded.” and stop.
 - Empty `confirm`: reply “No sightings confirmed.” and stop.
 
 For later questions, use the most recent verdicts for each grid. `reject`

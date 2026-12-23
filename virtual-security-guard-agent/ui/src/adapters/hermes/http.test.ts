@@ -19,6 +19,27 @@ function droppingBody(chunks: string[]) {
   });
 }
 
+describe("startRun", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("sends a per-run reasoning override without changing later requests", async () => {
+    const fetch = vi
+      .fn()
+      .mockImplementation(() => Response.json({ run_id: "r1" }));
+    vi.stubGlobal("fetch", fetch);
+    const hermes = createHttpHermes("/h");
+    await hermes.startRun({ input: "review", reasoningEffort: "none" });
+    await hermes.startRun({ input: "follow-up" });
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+      input: "review",
+      model_options: { reasoning_effort: "none" },
+    });
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).not.toHaveProperty(
+      "model_options",
+    );
+  });
+});
+
 describe("streamRun", () => {
   afterEach(() => vi.unstubAllGlobals());
 

@@ -150,15 +150,14 @@ export function buildInstructions(
   ];
   if (op?.kind === "feedback") {
     lines.push(
-      "No tools or blocks. This review replaces prior verdicts on this grid. Rejected clips are false positives.",
+      "The operator has completed the review. No tools, blocks, summaries or suggestions.",
       ctx.confirmed?.length
-        ? "Summarize confirmed locations and times in one or two sentences. " +
-            (ctx.hasLiveCamera && !ctx.watching
-              ? "Mention the Start live camera search button."
-              : "Do not offer a live search.")
-        : "Nothing matched. Ask for a different image or more specific description.",
+        ? 'Reply only "Review recorded."'
+        : 'Reply only "No sightings confirmed."',
     );
-  } else if (op?.kind === "report") {
+    return lines.join("\n");
+  }
+  if (op?.kind === "report") {
     lines.push(
       ctx.sightings?.length
         ? "Load vsg-incident-report via skill_view. One vsg-report JSON object in a fenced block. Use every confirmed ref exactly once, in order, with the supplied movement times and gaps. No searches."
@@ -181,7 +180,7 @@ export function buildInstructions(
     lines.push(
       `- Live watch running: query ${ctx.watching} (the UI is polling it)`,
     );
-  if (ctx.subject && op?.kind !== "streams" && op?.kind !== "feedback")
+  if (ctx.subject && op?.kind !== "streams")
     lines.push(
       `- Search subject (focus for video summaries): ${JSON.stringify(ctx.subject)}`,
     );

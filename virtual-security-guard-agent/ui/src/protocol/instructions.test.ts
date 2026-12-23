@@ -123,15 +123,29 @@ describe("buildInstructions", () => {
     expect(text).not.toMatch(/vss_search_video|vsg-matches/);
   });
 
-  it("does not prime feedback or reports with search calls or match blocks", () => {
-    const feedback = buildInstructions(
-      { ...base, hasLiveCamera: true, confirmed: ["m1"] },
-      { kind: "feedback" },
+  it("requests only a receipt on review and keeps the timeline for later turns", () => {
+    const ctx = {
+      ...base,
+      hasLiveCamera: true,
+      confirmed: ["m1"],
+      rejected: ["m2"],
+      sightings: ["Lobby (ref a@2)"],
+    };
+    const feedback = buildInstructions(ctx, { kind: "feedback" });
+    expect(feedback).toContain('Reply only "Review recorded."');
+    expect(feedback).toContain("No tools");
+    expect(feedback).not.toMatch(
+      /Start live camera search|Summarize|Lobby|vss_search_video|vsg-matches/,
     );
-    expect(feedback).toContain("Start live camera search");
-    expect(buildInstructions(base, { kind: "feedback" })).toContain(
-      "Nothing matched",
+    expect(
+      buildInstructions({ ...ctx, confirmed: [] }, { kind: "feedback" }),
+    ).toContain('Reply only "No sightings confirmed."');
+    expect(buildInstructions(ctx, { kind: "search" })).toContain(
+      "Lobby (ref a@2)",
     );
+  });
+
+  it("does not prime reports with search calls or match blocks", () => {
     const empty = buildInstructions(base, { kind: "report" });
     expect(empty).not.toContain("vsg-incident-report");
     const report = buildInstructions(
@@ -140,7 +154,7 @@ describe("buildInstructions", () => {
     );
     expect(report).toContain("vsg-incident-report");
     expect(report).toContain("Lobby (ref a@2)");
-    for (const text of [feedback, report, empty]) {
+    for (const text of [report, empty]) {
       expect(text).not.toMatch(/vss_search_video|vsg-matches/);
     }
   });

@@ -6,6 +6,7 @@ import {
   type HermesMessage,
   type RunEvent,
 } from "@/adapters/hermes/types";
+import { loadRuntimeConfig, reasoningEfforts } from "@/config/runtime";
 import { serializeFeedback } from "@/protocol/feedback";
 import { agentSegments, groundingPending } from "./investigation.logic";
 import type { AgentTurn, OperatorTurn } from "./investigation.logic";
@@ -21,6 +22,7 @@ const hermes = {
   stopRun: vi.fn(),
 };
 vi.mock("@/adapters", () => ({ getAdapters: () => ({ hermes }) }));
+vi.mock("@/config/runtime", { spy: true });
 vi.mock("sonner", () => ({
   toast: { info: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }));
@@ -73,6 +75,10 @@ const msg = (role: HermesMessage["role"], content: string): HermesMessage => ({
 const grid = '```vsg-matches\n{"v":1,"keep":["m1"]}\n```';
 
 beforeEach(() => {
+  vi.mocked(loadRuntimeConfig).mockResolvedValue({
+    version: undefined,
+    reasoningEffort: reasoningEfforts.parse({}),
+  });
   Object.values(hermes).forEach((f) => f.mockReset());
   vi.mocked(toast.info).mockReset();
   vi.mocked(toast.error).mockReset();
@@ -346,6 +352,34 @@ describe("submitReview", () => {
     expect(editableGridId(store())).toBeUndefined();
     store().setVerdicts(gridId, {});
     expect(store().reviews[gridId].verdicts).toEqual({ m1: "confirm" });
+  });
+
+  it("disables reasoning only for the review receipt by default", async () => {
+    const gridId = await withGrid();
+    await store().submitReview(gridId, { m1: "confirm" }, {});
+    await store().send("Which cameras were those clips from?");
+    expect(
+      hermes.startRun.mock.calls.map(([req]) => req.reasoningEffort),
+    ).toEqual([undefined, "none", undefined]);
+  });
+
+  it("selects the configured effort for each turn without leaking overrides", async () => {
+    vi.mocked(loadRuntimeConfig).mockResolvedValue({
+      version: undefined,
+      reasoningEffort: {
+        search: "low",
+        feedback: "default",
+        report: "high",
+        streams: "minimal",
+      },
+    });
+    const gridId = await withGrid();
+    await store().submitReview(gridId, { m1: "confirm" }, {});
+    await store().send("Write a handover report");
+    await store().send("List cameras");
+    expect(
+      hermes.startRun.mock.calls.map(([req]) => req.reasoningEffort),
+    ).toEqual(["low", undefined, "high", "minimal"]);
   });
 
   it("locks an unsent grid as soon as another message is sent", async () => {
